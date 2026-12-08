@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.retro.launcher.core.ColorsMode
+import com.retro.launcher.core.DrawGestureRecognizer
 import com.retro.launcher.core.FolderLogoStyle
 import com.retro.launcher.core.Fonts
 import com.retro.launcher.core.HomeDesign
@@ -28,6 +29,7 @@ import com.retro.launcher.core.WidgetSize
 import com.retro.launcher.data.AppFolders
 import com.retro.launcher.data.AppRepo
 import com.retro.launcher.data.BatteryHistoryMath
+import com.retro.launcher.data.DrawActionCatalog
 import com.retro.launcher.data.FileSearchRepo
 import com.retro.launcher.data.Zones
 import com.retro.launcher.ui.DrawKit
@@ -601,6 +603,14 @@ object SettingsScreens {
                     checked = { prefs.homeEditEnabled },
                     helperText = "On: drag widgets into empty spaces & reorder Home items.",
                     onToggle = { enabled -> prefs.homeEditEnabled = enabled },
+                ),
+            )
+            homeRows.add(
+                SettingRow.Nav(
+                    label = "Draw board",
+                    value = { if (prefs.drawPadEnabled) "${prefs.drawShortcuts.size} letters" else "Off" },
+                    helperText = "Draw P (Phone), W, C, I in empty Home space to open apps without icons.",
+                    onClick = { host.push(drawBoardSettings(context, host, prefs, appRepo)) },
                 ),
             )
             homeRows.add(
@@ -1446,10 +1456,11 @@ object SettingsScreens {
                 SettingSection(
                     "THEMES",
                     Theme.allThemes().map { spec ->
+                        val wallNote = spec.pairedBackdropId?.let { " + ${HomeStyles.find(it).label}" }.orEmpty()
                         val noteText = if (!spec.note.isNullOrEmpty()) {
-                            "${spec.note} · ${spec.homeDesign.label} layout"
+                            "${spec.note} · ${spec.homeDesign.label}$wallNote"
                         } else {
-                            "${spec.homeDesign.label} layout"
+                            "${spec.homeDesign.label}$wallNote"
                         }
                         SettingRow.Nav(
                             label = spec.label,
@@ -1459,6 +1470,10 @@ object SettingsScreens {
                             themeSwatch = spec,
                             onClick = {
                                 prefs.themeId = spec.id
+                                spec.pairedBackdropId?.let {
+                                    prefs.homeStyleId = it
+                                    HomeStyles.clearCache()
+                                }
                                 host.applyThemeAndRefresh()
                             },
                         )
@@ -1735,6 +1750,235 @@ object SettingsScreens {
                         ),
                     ),
                 )
+            )
+        }
+        return screen
+    }
+
+    fun drawBoardSettings(
+        context: Context,
+        host: LauncherHost,
+        prefs: Prefs,
+        appRepo: AppRepo,
+    ): CardSettingsScreen {
+        lateinit var screen: CardSettingsScreen
+        screen = CardSettingsScreen(context, host, "Draw board") {
+            val coreLetters = listOf("P", "W", "C", "I")
+            val shortcuts = prefs.drawShortcuts
+            val allLetters = (coreLetters + shortcuts.keys.filter { it !in coreLetters }.sorted()).distinct()
+            val customTemplates = prefs.customDrawTemplates
+
+            val letterRows = ArrayList<SettingRow>(allLetters.size + 1)
+            for (letter in allLetters) {
+                val targetLabel = appRepo.drawShortcutLabel(letter)
+                val savedCount = DrawGestureRecognizer.decodeInstanceList(customTemplates[letter]).size
+                val isCustomName = letter.length > 1
+                val note = when {
+                    savedCount > 0 -> "$savedCount custom shape(s) saved (max 8) · tap to manage"
+                    isCustomName -> "Custom shape · record a drawing so it recognizes"
+                    else -> "Standard A–Z + tap to add your own writing variations"
+                }
+                letterRows.add(
+                    SettingRow.Nav(
+                        label = if (isCustomName) "Shape '$letter'" else "Draw '$letter'",
+                        value = { targetLabel },
+                        helperText = note,
+                        onClick = {
+                            val actions = ArrayList<Pair<String, () -> Unit>>()
+                            actions.add("Assign app or custom action" to {
+                                host.push(drawShortcutAppPicker(context, host, prefs, appRepo, letter))
+                            })
+                            actions.add("Add shape variation ($savedCount/8 saved)" to {
+                                host.push(DrawGesturePadScreen(context, host, prefs, appRepo, letter))
+                            })
+                            if (savedCount > 0) {
+                                actions.add("Clear saved custom shapes ($savedCount)" to {
+                                    val next = prefs.customDrawTemplates.toMutableMap()
+                                    next.remove(letter)
+                                    prefs.customDrawTemplates = next
+                                    screen.reloadSections()
+                                })
+                            }
+                            if (letter in shortcuts) {
+                                actions.add("Remove '$letter' shortcut" to {
+                                    val next = prefs.drawShortcuts.toMutableMap()
+                                    next.remove(letter)
+                                    prefs.drawShortcuts = next
+                                    screen.reloadSections()
+                                })
+                            }
+                            host.showActionOverlay("Draw '$letter' · $targetLabel", actions)
+                        },
+                    ),
+                )
+            }
+            letterRows.add(
+                SettingRow.Nav(
+                    label = "+ Add letter or custom shape",
+                    value = { "" },
+                    helperText = "Enter a letter (M, B, T) or custom shape name (STAR, BOLT, HEART).",
+                    onClick = {
+                        host.showInputOverlay(
+                            title = "Letter or shape name",
+                            hint = "e.g. M, F, or STAR",
+                            initial = "",
+                            numericOnly = false,
+                            allowEmpty = false,
+                        ) { raw ->
+                            val clean = raw.trim().uppercase().filter { it.isLetterOrDigit() }.take(12)
+                            if (clean.isNotEmpty()) {
+                                host.push(drawShortcutAppPicker(context, host, prefs, appRepo, clean))
+                            }
+                        }
+                    },
+                ),
+            )
+
+            listOf(
+                SettingSection(
+                    "EMPTY-SPACE DRAW PAD",
+                    listOf(
+                        SettingRow.Toggle(
+                            label = "Draw board on Home",
+                            onLabel = "ON",
+                            offLabel = "OFF",
+                            checked = { prefs.drawPadEnabled },
+                            helperText = "Draw letters or shapes in open Home space across any theme or layout; unmatched scribbles disappear quietly.",
+                            onToggle = { on ->
+                                prefs.drawPadEnabled = on
+                                screen.reloadSections()
+                            },
+                        ),
+                        SettingRow.Toggle(
+                            label = "Subtle corner guide",
+                            onLabel = "SHOWN",
+                            offLabel = "HIDDEN",
+                            checked = { prefs.drawPadHintShown },
+                            helperText = "Shows faint corner ticks & shortcut letters at the bottom of empty space.",
+                            onToggle = { shown ->
+                                prefs.drawPadHintShown = shown
+                                screen.reloadSections()
+                            },
+                        ),
+                        SettingRow.Nav(
+                            label = "Test & practice drawing",
+                            value = { "Open pad" },
+                            helperText = "Try drawing P, W, C, dotted i, or extended multi-stroke shapes.",
+                            onClick = { host.push(DrawGesturePadScreen(context, host, prefs, appRepo, null)) },
+                        ),
+                    ),
+                ),
+                SettingSection("SHORTCUTS & CUSTOM SHAPES", letterRows),
+            )
+        }
+        return screen
+    }
+
+    fun drawShortcutAppPicker(
+        context: Context,
+        host: LauncherHost,
+        prefs: Prefs,
+        appRepo: AppRepo,
+        letter: String,
+    ): CardSettingsScreen {
+        lateinit var screen: CardSettingsScreen
+        screen = CardSettingsScreen(context, host, "Action for '$letter'") {
+            val currentKey = prefs.drawShortcuts[letter]
+            val actionRows = ArrayList<SettingRow>()
+            for (preset in DrawActionCatalog.PRESETS) {
+                actionRows.add(
+                    SettingRow.Nav(
+                        label = preset.title,
+                        value = { if (currentKey == preset.id) "Active" else "" },
+                        helperText = preset.subtitle,
+                        showChevron = false,
+                        onClick = {
+                            val map = prefs.drawShortcuts.toMutableMap()
+                            map[letter] = preset.id
+                            prefs.drawShortcuts = map
+                            host.pop()
+                        },
+                    ),
+                )
+            }
+            actionRows.add(
+                SettingRow.Nav(
+                    label = "Speed dial number...",
+                    value = {
+                        if (currentKey?.startsWith(DrawActionCatalog.SPEED_DIAL_PREFIX) == true) {
+                            DrawActionCatalog.displayLabel(currentKey) ?: ""
+                        } else ""
+                    },
+                    helperText = "Opens dialer pre-filled with a favorite contact number.",
+                    showChevron = false,
+                    onClick = {
+                        val existing = currentKey?.removePrefix(DrawActionCatalog.SPEED_DIAL_PREFIX).orEmpty()
+                        host.showInputOverlay(
+                            title = "Phone number for '$letter'",
+                            hint = "+919876543210",
+                            initial = existing,
+                            numericOnly = true,
+                            allowEmpty = false,
+                        ) { raw ->
+                            val actionVal = DrawActionCatalog.makeSpeedDial(raw)
+                            val map = prefs.drawShortcuts.toMutableMap()
+                            map[letter] = actionVal
+                            prefs.drawShortcuts = map
+                            host.pop()
+                        }
+                    },
+                ),
+            )
+            actionRows.add(
+                SettingRow.Nav(
+                    label = "Open web URL...",
+                    value = {
+                        if (currentKey?.startsWith(DrawActionCatalog.URL_PREFIX) == true) {
+                            DrawActionCatalog.displayLabel(currentKey) ?: ""
+                        } else ""
+                    },
+                    helperText = "Opens any website or web app shortcut directly.",
+                    showChevron = false,
+                    onClick = {
+                        val existing = currentKey?.removePrefix(DrawActionCatalog.URL_PREFIX).orEmpty()
+                        host.showInputOverlay(
+                            title = "Website URL for '$letter'",
+                            hint = "https://example.com",
+                            initial = existing,
+                            numericOnly = false,
+                            allowEmpty = false,
+                        ) { raw ->
+                            val actionVal = DrawActionCatalog.makeUrl(raw)
+                            if (actionVal.isNotEmpty()) {
+                                val map = prefs.drawShortcuts.toMutableMap()
+                                map[letter] = actionVal
+                                prefs.drawShortcuts = map
+                                host.pop()
+                            }
+                        }
+                    },
+                ),
+            )
+
+            val appRows = ArrayList<SettingRow>()
+            for (app in appRepo.allAppsSorted()) {
+                appRows.add(
+                    SettingRow.Nav(
+                        label = app.displayLabel,
+                        value = { if (currentKey == app.key) "Active" else "" },
+                        showChevron = false,
+                        onClick = {
+                            val map = prefs.drawShortcuts.toMutableMap()
+                            map[letter] = app.key
+                            prefs.drawShortcuts = map
+                            host.pop()
+                        },
+                    ),
+                )
+            }
+            listOf(
+                SettingSection("CUSTOM ACTIONS", actionRows),
+                SettingSection("INSTALLED APPS", appRows),
             )
         }
         return screen

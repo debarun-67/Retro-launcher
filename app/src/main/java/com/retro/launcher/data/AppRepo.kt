@@ -5,8 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Process
 import android.os.UserHandle
+import android.provider.AlarmClock
+import android.provider.MediaStore
+import android.view.KeyEvent
 import com.retro.launcher.core.Prefs
 
 data class AppEntry(
@@ -119,6 +126,146 @@ class AppRepo(
         if (!prefs.essentialsInitialized) {
             initDefaultEssentials()
         }
+        if (!prefs.drawShortcutsInit) {
+            initDefaultDrawShortcuts()
+        }
+    }
+
+    private fun initDefaultDrawShortcuts() {
+        val map = LinkedHashMap<String, String>()
+        val phoneApp = allApps.firstOrNull {
+            val p = it.packageName.lowercase()
+            "dialer" in p || "incallui" in p || "telecom" in p ||
+                it.rawLabel.equals("Phone", true) || it.rawLabel.equals("Calls", true)
+        }
+        map["P"] = phoneApp?.key ?: DIAL_SENTINEL
+
+        allApps.firstOrNull {
+            "whatsapp" in it.packageName.lowercase() || it.rawLabel.contains("whatsapp", true)
+        }?.let { map["W"] = it.key }
+
+        allApps.firstOrNull {
+            "camera" in it.packageName.lowercase() || it.rawLabel.equals("Camera", true)
+        }?.let { map["C"] = it.key }
+
+        allApps.firstOrNull {
+            "instagram" in it.packageName.lowercase() || it.rawLabel.contains("instagram", true)
+        }?.let { map["I"] = it.key }
+
+        prefs.drawShortcuts = map
+        prefs.drawShortcutsInit = true
+    }
+
+    fun findByKey(key: String?): AppEntry? {
+        if (key.isNullOrBlank()) return null
+        loadIfNeeded()
+        return byKey[key]
+    }
+
+    private var torchEnabled = false
+
+    fun drawShortcutLabel(letter: String): String {
+        val key = prefs.drawShortcuts[letter.uppercase()] ?: return "Unassigned"
+        DrawActionCatalog.displayLabel(key)?.let { return it }
+        return findByKey(key)?.displayLabel ?: "Unassigned"
+    }
+
+    fun launchDrawShortcut(
+        letter: String,
+        onOpenSearch: () -> Unit = {},
+        onOpenDrawer: () -> Unit = {},
+        onOpenInsights: () -> Unit = {},
+        onOpenSettings: () -> Unit = {},
+    ): String? {
+        loadIfNeeded()
+        val key = prefs.drawShortcuts[letter.uppercase()] ?: return null
+        return when {
+            key == DIAL_SENTINEL -> if (launchDialer()) "Phone" else null
+            key == DrawActionCatalog.FLASHLIGHT -> if (toggleFlashlight()) (if (torchEnabled) "Torch ON" else "Torch OFF") else null
+            key == DrawActionCatalog.SEARCH -> {
+                onOpenSearch()
+                "Search"
+            }
+            key == DrawActionCatalog.DRAWER -> {
+                onOpenDrawer()
+                "Apps"
+            }
+            key == DrawActionCatalog.INSIGHTS -> {
+                onOpenInsights()
+                "Insights"
+            }
+            key == DrawActionCatalog.SETTINGS -> {
+                onOpenSettings()
+                "Settings"
+            }
+            key == DrawActionCatalog.MEDIA_PLAY_PAUSE -> if (dispatchMediaPlayPause()) "Play / Pause" else null
+            key == DrawActionCatalog.QUICK_CAMERA -> if (launchIntentSafe(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))) "Camera" else null
+            key == DrawActionCatalog.ALARMS -> if (launchIntentSafe(Intent(AlarmClock.ACTION_SHOW_ALARMS))) "Alarms" else null
+            key.startsWith(DrawActionCatalog.SPEED_DIAL_PREFIX) -> {
+                val num = key.removePrefix(DrawActionCatalog.SPEED_DIAL_PREFIX).trim()
+                if (num.isNotEmpty() && launchIntentSafe(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num")))) {
+                    "Dial $num"
+                } else null
+            }
+            key.startsWith(DrawActionCatalog.URL_PREFIX) -> {
+                val url = key.removePrefix(DrawActionCatalog.URL_PREFIX).trim()
+                if (url.isNotEmpty() && launchIntentSafe(Intent(Intent.ACTION_VIEW, Uri.parse(url)))) {
+                    DrawActionCatalog.shortUrlLabel(url)
+                } else null
+            }
+            else -> {
+                val app = byKey[key] ?: return null
+                if (launch(app)) app.displayLabel else null
+            }
+        }
+    }
+
+    private fun launchIntentSafe(intent: Intent): Boolean = try {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun toggleFlashlight(): Boolean {
+        val cm = context.getSystemService(CameraManager::class.java) ?: return false
+        return try {
+            val camId = cm.cameraIdList.firstOrNull { id ->
+                val ch = cm.getCameraCharacteristics(id)
+                val hasFlash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facingBack = ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                hasFlash && facingBack
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return false
+            torchEnabled = !torchEnabled
+            cm.setTorchMode(camId, torchEnabled)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun dispatchMediaPlayPause(): Boolean {
+        val am = context.getSystemService(AudioManager::class.java) ?: return false
+        return try {
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun launchDialer(): Boolean = try {
+        val intent = Intent(Intent.ACTION_DIAL).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     private fun rebuildAndNotify() {
@@ -318,6 +465,76 @@ class AppRepo(
 
     companion object {
         const val MAX_ESSENTIALS = 32
+        const val DIAL_SENTINEL = "ACTION_DIAL"
+    }
+}
+
+data class DrawCustomActionSpec(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+)
+
+/** Pure Kotlin catalog and codec for custom actions bound to drawn letters or shapes. */
+object DrawActionCatalog {
+    const val DIAL = AppRepo.DIAL_SENTINEL
+    const val FLASHLIGHT = "ACTION_CUSTOM:FLASHLIGHT"
+    const val SEARCH = "ACTION_CUSTOM:SEARCH"
+    const val DRAWER = "ACTION_CUSTOM:DRAWER"
+    const val INSIGHTS = "ACTION_CUSTOM:INSIGHTS"
+    const val SETTINGS = "ACTION_CUSTOM:SETTINGS"
+    const val MEDIA_PLAY_PAUSE = "ACTION_CUSTOM:MEDIA_PLAY_PAUSE"
+    const val QUICK_CAMERA = "ACTION_CUSTOM:QUICK_CAMERA"
+    const val ALARMS = "ACTION_CUSTOM:ALARMS"
+    const val SPEED_DIAL_PREFIX = "ACTION_CUSTOM:SPEED_DIAL:"
+    const val URL_PREFIX = "ACTION_CUSTOM:URL:"
+
+    val PRESETS: List<DrawCustomActionSpec> = listOf(
+        DrawCustomActionSpec(DIAL, "Phone (Dialer)", "Opens system calls dialer without Home icon"),
+        DrawCustomActionSpec(FLASHLIGHT, "Toggle Flashlight", "Turns rear camera torch ON / OFF"),
+        DrawCustomActionSpec(SEARCH, "Open Home Search", "Launches app & file search bar"),
+        DrawCustomActionSpec(DRAWER, "Open Apps Drawer", "Jumps straight into all apps drawer"),
+        DrawCustomActionSpec(INSIGHTS, "Open Insights", "Opens usage, battery & notifications screen"),
+        DrawCustomActionSpec(SETTINGS, "Open GDRetro Settings", "Opens launcher settings"),
+        DrawCustomActionSpec(MEDIA_PLAY_PAUSE, "Play / Pause Media", "Toggles active audio or music playback"),
+        DrawCustomActionSpec(QUICK_CAMERA, "Quick Camera Shutter", "Opens camera directly in photo mode"),
+        DrawCustomActionSpec(ALARMS, "Alarms & Timer", "Opens system alarms screen"),
+    )
+
+    fun makeSpeedDial(rawPhone: String): String {
+        val cleaned = rawPhone.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        return if (cleaned.isEmpty()) DIAL else "$SPEED_DIAL_PREFIX$cleaned"
+    }
+
+    fun makeUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        return "$URL_PREFIX$withScheme"
+    }
+
+    fun shortUrlLabel(url: String): String {
+        val stripped = url.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+        val host = stripped.substringBefore('/').ifEmpty { stripped }
+        return "Web: $host"
+    }
+
+    fun displayLabel(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        PRESETS.firstOrNull { it.id == value }?.let { return it.title }
+        if (value.startsWith(SPEED_DIAL_PREFIX)) {
+            val num = value.removePrefix(SPEED_DIAL_PREFIX)
+            return if (num.isEmpty()) "Phone (Dialer)" else "Dial $num"
+        }
+        if (value.startsWith(URL_PREFIX)) {
+            val url = value.removePrefix(URL_PREFIX)
+            return if (url.isEmpty()) "Web link" else shortUrlLabel(url)
+        }
+        return null
     }
 }
 

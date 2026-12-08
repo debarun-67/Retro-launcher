@@ -3,11 +3,13 @@ package com.retro.launcher.ui.settings
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import com.retro.launcher.core.DrawGestureRecognizer
 import com.retro.launcher.core.Fonts
 import com.retro.launcher.core.HomeDesign
 import com.retro.launcher.core.HomeStyles
@@ -72,36 +74,108 @@ object RetroPreviewThumbnails {
                 canvas.drawRect(l, t, l + w * 0.46f, t + hdrH, paint)
                 paint.style = Paint.Style.FILL
             }
+            HomeDesign.ORBITAL -> {
+                // Centered capsule header + right gear ring
+                val pW = w * 0.60f
+                val pL = l + (w - pW - hdrH) * 0.5f
+                canvas.drawRoundRect(RectF(pL, t, pL + pW, t + hdrH), hdrH * 0.5f, hdrH * 0.5f, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                canvas.drawCircle(r - hdrH * 0.5f, t + hdrH * 0.5f, hdrH * 0.48f, paint)
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.CAPSULE_MOD -> {
+                canvas.drawRoundRect(RectF(l, t, l + w * 0.44f, t + hdrH), hdrH * 0.5f, hdrH * 0.5f, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                canvas.drawRoundRect(RectF(l + w * 0.50f, t, r - hdrH * 1.3f, t + hdrH), hdrH * 0.5f, hdrH * 0.5f, paint)
+                canvas.drawCircle(r - hdrH * 0.5f, t + hdrH * 0.5f, hdrH * 0.45f, paint)
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.RETICLE -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                canvas.drawRect(l, t, l + w * 0.48f, t + hdrH, paint)
+                canvas.drawCircle(r - hdrH * 0.5f, t + hdrH * 0.5f, hdrH * 0.45f, paint)
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.NOTCH_DECK -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                canvas.drawRect(l, t, r, t + hdrH, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawRect(l, t, l + w * 0.46f, t + hdrH, paint)
+            }
+            HomeDesign.BOTTOM_HUD -> {
+                // Ultra-minimal top strip (main HUD sits cleanly at bottom!)
+                paint.color = Theme.dim
+                canvas.drawRect(l, t + hdrH * 0.35f, r, t + hdrH * 0.55f, paint)
+            }
+            HomeDesign.RAIL_LEFT -> {
+                canvas.drawRect(l, t, l + w * 0.30f, t + hdrH, paint)
+                paint.color = Theme.dim
+                canvas.drawRect(l + w * 0.32f, t + hdrH * 0.7f, r, t + hdrH * 0.9f, paint)
+            }
             else -> canvas.drawRect(l, t, l + w * 0.46f, t + hdrH, paint)
         }
 
         val infoTop = t + hdrH + Theme.dp(2f)
 
-        if (design == HomeDesign.SPLIT_DECK) {
+        if (design == HomeDesign.SPLIT_DECK || design == HomeDesign.RAIL_LEFT) {
             val deckH = h * 0.56f
             val deckTop = if (alignBottom) b - deckH else infoTop
-            val leftW = w * 0.34f
+            val isSpine = (design == HomeDesign.RAIL_LEFT)
+            val leftW = w * (if (isSpine) 0.28f else 0.34f)
             val rightL = l + leftW + Theme.dp(2f)
             val rightW = (r - rightL).coerceAtLeast(4f)
-            // 3 stacked left cells
             val cellH = (deckH - Theme.dp(4f)) / 3f
             paint.color = Theme.dim
             for (i in 0..2) {
                 val cy = deckTop + i * (cellH + Theme.dp(2f))
-                canvas.drawRect(l, cy, l + leftW, cy + cellH, paint)
+                if (isSpine) {
+                    canvas.drawCircle(l + Theme.dp(1.2f), cy + cellH * 0.5f, Theme.dp(1f), paint)
+                    canvas.drawRoundRect(RectF(l + Theme.dp(3.5f), cy, l + leftW, cy + cellH), Theme.dp(2f), Theme.dp(2f), paint)
+                } else {
+                    canvas.drawRect(l, cy, l + leftW, cy + cellH, paint)
+                }
             }
-            // Right 2x2 tiles
-            val cols = 2
-            val tw = (rightW - Theme.dp(2f)) / cols
-            val th = (deckH - Theme.dp(4f)) / 2f
+            if (isSpine) {
+                paint.color = Theme.fg
+                for (i in 0..3) {
+                    val ly = deckTop + i * (deckH / 4f)
+                    canvas.drawRect(rightL, ly, rightL + rightW * (if (i % 2 == 0) 0.85f else 0.65f), ly + Theme.dp(2f), paint)
+                }
+            } else {
+                val cols = 2
+                val tw = (rightW - Theme.dp(2f)) / cols
+                val th = (deckH - Theme.dp(4f)) / 2f
+                paint.color = Theme.fg
+                for (i in 0..3) {
+                    val rr = i / cols
+                    val cc = i % cols
+                    val tx = rightL + cc * (tw + Theme.dp(2f))
+                    val ty = deckTop + rr * (th + Theme.dp(2f))
+                    canvas.drawRect(tx, ty, tx + tw, ty + th * 0.72f, paint)
+                }
+            }
+            return
+        }
+
+        if (design == HomeDesign.BOTTOM_HUD) {
+            // Reversed thumbnail: apps either at top OR just above bottom HUD + metrics block!
+            val hudH = h * 0.28f
+            val hudTop = b - hudH
+            val appsH = h * 0.26f
+            val upperBot = hudTop - Theme.dp(2.5f)
+            val appsTop = if (alignBottom) (upperBot - appsH).coerceAtLeast(infoTop) else infoTop
             paint.color = Theme.fg
-            for (i in 0..3) {
-                val rr = i / cols
-                val cc = i % cols
-                val tx = rightL + cc * (tw + Theme.dp(2f))
-                val ty = deckTop + rr * (th + Theme.dp(2f))
-                canvas.drawRect(tx, ty, tx + tw, ty + th * 0.72f, paint)
-            }
+            drawMini4ColDots(canvas, l, appsTop, w, appsH, paint)
+            canvas.drawRect(l, hudTop, r, hudTop + Theme.dp(3f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1f
+            paint.color = Theme.dim
+            canvas.drawRect(l, hudTop + Theme.dp(4f), r, b, paint)
+            paint.style = Paint.Style.FILL
             return
         }
 
@@ -138,6 +212,46 @@ object RetroPreviewThumbnails {
                 canvas.drawRect(l, infoTop, r, infoBot, paint)
                 canvas.drawCircle(l + Theme.dp(3.5f), (infoTop + infoBot) * 0.5f, Theme.dp(2f), paint)
                 canvas.drawCircle(r - Theme.dp(3.5f), (infoTop + infoBot) * 0.5f, Theme.dp(2f), paint)
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.RETICLE -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                canvas.drawLine(l, (infoTop + infoBot) * 0.5f, r, (infoTop + infoBot) * 0.5f, paint)
+                canvas.drawLine(l + w / 3f, infoTop, l + w / 3f, infoBot, paint)
+                canvas.drawLine(l + 2f * w / 3f, infoTop, l + 2f * w / 3f, infoBot, paint)
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.ORBITAL -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                val rad = min(w / 6.5f, infoH * 0.48f)
+                val cy = (infoTop + infoBot) * 0.5f
+                for (i in 0..2) {
+                    val cx = l + w * (0.17f + i * 0.33f)
+                    canvas.drawCircle(cx, cy, rad, paint)
+                }
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.CAPSULE_MOD -> {
+                val rad = min(w * 0.17f, infoH * 0.48f)
+                canvas.drawCircle(l + rad, (infoTop + infoBot) * 0.5f, rad, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                val pL = l + rad * 2f + Theme.dp(2f)
+                val ph = (infoH - Theme.dp(1.5f)) * 0.5f
+                canvas.drawRoundRect(RectF(pL, infoTop, r, infoTop + ph), ph * 0.5f, ph * 0.5f, paint)
+                canvas.drawRoundRect(RectF(pL, infoTop + ph + Theme.dp(1.5f), r, infoBot), ph * 0.5f, ph * 0.5f, paint)
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.NOTCH_DECK -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                val cw = (w - Theme.dp(3f)) / 3f
+                for (i in 0..2) {
+                    val xl = l + i * (cw + Theme.dp(1.5f))
+                    canvas.drawRect(xl, infoTop, xl + cw, infoBot, paint)
+                }
                 paint.style = Paint.Style.FILL
             }
             else -> {
@@ -282,6 +396,70 @@ object RetroPreviewThumbnails {
                     canvas.drawRect(x0, y0, x0 + cw, y0 + ch, paint)
                     paint.style = Paint.Style.FILL
                 }
+            }
+            HomeDesign.ORBITAL -> {
+                // 3-col round medallions
+                val cw = w / 3f
+                val rad = Theme.dp(2.2f)
+                for (i in 0..5) {
+                    val rr = i / 3
+                    val cc = i % 3
+                    val cx = l + cc * cw + cw * 0.5f
+                    val cy = appsTop + rr * (appsH * 0.5f) + rad + 1f
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 1f
+                    paint.color = Theme.fg
+                    canvas.drawCircle(cx, cy, rad, paint)
+                }
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.RETICLE -> {
+                // 3-col crosshair target dots
+                val cw = w / 3f
+                val ch = appsH * 0.46f
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                paint.color = Theme.dim
+                canvas.drawLine(l, appsTop + ch, r, appsTop + ch, paint)
+                canvas.drawLine(l + cw, appsTop, l + cw, appsTop + appsH, paint)
+                canvas.drawLine(l + cw * 2f, appsTop, l + cw * 2f, appsTop + appsH, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = Theme.fg
+                for (i in 0..5) {
+                    val rr = i / 3
+                    val cc = i % 3
+                    canvas.drawCircle(l + cc * cw + cw * 0.5f, appsTop + rr * ch + ch * 0.5f, Theme.dp(1.3f), paint)
+                }
+            }
+            HomeDesign.CAPSULE_MOD -> {
+                val cw = (w - Theme.dp(3f)) / 4f
+                val ch = appsH * 0.46f
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                paint.color = Theme.fg
+                for (i in 0..7) {
+                    val rr = i / 4
+                    val cc = i % 4
+                    val x0 = l + cc * (cw + Theme.dp(1f))
+                    val y0 = appsTop + rr * (ch + Theme.dp(1.5f))
+                    canvas.drawRoundRect(RectF(x0, y0, x0 + cw, y0 + ch), cw * 0.35f, cw * 0.35f, paint)
+                }
+                paint.style = Paint.Style.FILL
+            }
+            HomeDesign.NOTCH_DECK -> {
+                val cw = (w - Theme.dp(4f)) / 3f
+                val ch = appsH * 0.46f
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                paint.color = Theme.fg
+                for (i in 0..5) {
+                    val rr = i / 3
+                    val cc = i % 3
+                    val x0 = l + cc * (cw + Theme.dp(2f))
+                    val y0 = appsTop + rr * (ch + Theme.dp(1.5f))
+                    canvas.drawRect(x0, y0, x0 + cw, y0 + ch, paint)
+                }
+                paint.style = Paint.Style.FILL
             }
             else -> {
                 drawMini4ColDots(canvas, l, appsTop, w, appsH, paint)
@@ -593,18 +771,32 @@ class HomeLayoutPreviewScreen(
             HomeMetricRenderItem("SCREEN TIME", "1h 24m", 1, 0),
         )
 
-        if (design == HomeDesign.SPLIT_DECK) {
+        if (design == HomeDesign.SPLIT_DECK || design == HomeDesign.RAIL_LEFT) {
             val deckZoneTop = (ruleY + Theme.borderPx + Theme.dp(11f)).roundToInt().toFloat()
             val availH = (zoneBot - deckZoneTop).coerceAtLeast(80f)
-            val stackW = (contentW * 0.36f).roundToInt().toFloat()
+            val isSpine = (design == HomeDesign.RAIL_LEFT)
+            val stackW = (contentW * (if (isSpine) 0.30f else 0.36f)).roundToInt().toFloat()
             val rightL = margin + stackW + Theme.dp(10f)
             val rightW = (vw - margin - rightL).coerceAtLeast(60f)
-            val stackH = RetroHomeRenderer.measureVerticalInfoStackHeight(mockMetrics.size)
+            val stackH = if (isSpine) RetroHomeRenderer.measureVerticalSpineHeight(mockMetrics.size) else RetroHomeRenderer.measureVerticalInfoStackHeight(mockMetrics.size)
             val appMetrics = RetroHomeRenderer.measureAppsBlock(design, renderApps.size, availH, hasWidgets = false, isSplitSide = true, apps = renderApps, blockW = rightW, textPaint = textPaint)
             val layout = HomeLayoutMath.splitDeckLayout(deckZoneTop, zoneBot, stackH, appMetrics.totalHeight, prefs.homeAppsAlignBottom, Theme.dp(8f))
-            RetroHomeRenderer.drawVerticalInfoStack(canvas, margin, stackW, layout[0], mockMetrics, textPaint, null)
+            if (isSpine) {
+                RetroHomeRenderer.drawVerticalSpineMetrics(canvas, margin, stackW, layout[0], mockMetrics, textPaint, iconPaint, null)
+            } else {
+                RetroHomeRenderer.drawVerticalInfoStack(canvas, margin, stackW, layout[0], mockMetrics, textPaint, null)
+            }
             RetroHomeRenderer.drawAppsBlock(canvas, rightL, rightW, layout[1], design, renderApps, appMetrics, false, -1, textPaint, iconPaint, bitmapPaint, null)
             drawEmptyWidgetHint(canvas, margin, contentW, layout[2], layout[3])
+        } else if (design == HomeDesign.BOTTOM_HUD) {
+            val upperTop = (ruleY + Theme.borderPx + Theme.dp(12f)).roundToInt().toFloat()
+            val hudH = RetroHomeRenderer.measureBottomHudHeight()
+            val availUpperH = (zoneBot - hudH - Theme.dp(8f) - upperTop).coerceAtLeast(Theme.homeRowPitch)
+            val appMetrics = RetroHomeRenderer.measureAppsBlock(design, renderApps.size, availUpperH, hasWidgets = true, isSplitSide = false, apps = renderApps, blockW = contentW, textPaint = textPaint)
+            val layout = HomeLayoutMath.bottomHudLayout(upperTop, zoneBot, hudH, appMetrics.totalHeight, prefs.homeAppsAlignBottom, Theme.dp(8f))
+            RetroHomeRenderer.drawAppsBlock(canvas, margin, contentW, layout[0], design, renderApps, appMetrics, false, -1, textPaint, iconPaint, bitmapPaint, null)
+            drawEmptyWidgetHint(canvas, margin, contentW, layout[1], layout[2])
+            RetroHomeRenderer.drawBottomHudTelemetry(canvas, margin, contentW, layout[3], dateStr, "27°", mockMetrics, textPaint, iconPaint, null)
         } else {
             val boxTop = (ruleY + Theme.borderPx + Theme.dp(11f)).roundToInt().toFloat()
             val boxBot = RetroHomeRenderer.drawHorizontalInfoStrip(canvas, margin, contentW, boxTop, design, mockMetrics, textPaint, iconPaint, null)
@@ -892,6 +1084,248 @@ class IconStylePreviewScreen(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (!moved) {
+                    for (i in hitZones.indices.reversed()) {
+                        if (hitZones[i].first.contains(x, y)) {
+                            hitZones[i].second()
+                            return true
+                        }
+                    }
+                }
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+}
+
+/**
+ * Interactive retro canvas pad for testing letter recognition (P, W, C, I, etc.)
+ * or recording a custom hand-drawn shape bound to a shortcut letter.
+ */
+class DrawGesturePadScreen(
+    context: Context,
+    private val host: LauncherHost,
+    private val prefs: Prefs,
+    private val appRepo: AppRepo,
+    private val recordForLetter: String?,
+) : View(context), Screen {
+
+    override val view: View get() = this
+
+    private val textPaint = TextPaint()
+    private val iconPaint = Paint()
+    private val fillPaint = Paint()
+    private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.SQUARE
+        strokeJoin = Paint.Join.MITER
+    }
+    private val trailPath = Path()
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    private var topInset = 0
+    private var bottomInset = 0
+
+    private val strokes = ArrayList<ArrayList<DrawGestureRecognizer.StrokePt>>()
+    private val padRect = RectF()
+    private val backRect = RectF()
+    private val hitZones = ArrayList<Pair<RectF, () -> Unit>>()
+
+    private var drawingInPad = false
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
+    private fun savedCount(): Int =
+        if (recordForLetter == null) 0 else DrawGestureRecognizer.decodeInstanceList(prefs.customDrawTemplates[recordForLetter.uppercase()]).size
+
+    private var statusText: String = if (recordForLetter != null) {
+        val cnt = DrawGestureRecognizer.decodeInstanceList(prefs.customDrawTemplates[recordForLetter.uppercase()]).size
+        "$cnt/8 variations saved · draw & tap ADD SHAPE"
+    } else {
+        "Draw P, W, C, I or any assigned letter (supports multi-stroke)"
+    }
+
+    override fun onInsetsChanged(topPx: Int, bottomPx: Int) {
+        topInset = topPx
+        bottomInset = bottomPx
+        invalidate()
+    }
+
+    override fun onThemeChanged() {
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        hitZones.clear()
+        canvas.drawRect(0f, 0f, w, h, Theme.bgPaint)
+
+        val title = if (recordForLetter != null) "Record '$recordForLetter'" else "Test Draw Board"
+        val hdrBottom = DrawKit.drawHeader(canvas, w, topInset, title, true, textPaint, iconPaint, backRect)
+        hitZones.add(RectF(backRect) to { host.pop() })
+
+        val margin = Theme.screenMarginH
+        val pad = Theme.dp(12f)
+        val btnH = Theme.dp(36f)
+        val dockH = pad * 2f + Theme.dp(24f) + btnH
+        val dockB = h - bottomInset - Theme.dp(12f)
+        val dockT = dockB - dockH
+
+        val padTop = hdrBottom + Theme.dp(12f)
+        val padBot = (dockT - Theme.dp(12f)).coerceAtLeast(padTop + Theme.dp(140f))
+        padRect.set(margin, padTop, w - margin, padBot)
+
+        fillPaint.style = Paint.Style.FILL
+        fillPaint.color = Theme.dim
+        fillPaint.alpha = 18
+        canvas.drawRect(padRect, fillPaint)
+        fillPaint.alpha = 255
+        DrawKit.drawCrispBorder(canvas, padRect.left, padRect.top, padRect.right, padRect.bottom, Theme.borderPx, Theme.fgStrokePaint)
+
+        // Subtle crosshair guide inside draw pad
+        DrawKit.drawDottedHLine(canvas, padRect.left + Theme.dp(8f), padRect.right - Theme.dp(8f), padRect.centerY(), Theme.dottedStep * 1.5f, Theme.dimPaint)
+        DrawKit.drawDottedVLine(canvas, padRect.centerX(), padRect.top + Theme.dp(8f), padRect.bottom - Theme.dp(8f), Theme.dottedStep * 1.5f, Theme.dimPaint)
+
+        if (strokes.isEmpty()) {
+            Fonts.applyPixel(textPaint, Theme.dp(10f), Theme.dim, 0.14f)
+            textPaint.textAlign = Paint.Align.CENTER
+            val prompt = if (recordForLetter != null) "SKETCH '$recordForLetter' VARIATION HERE" else "DRAW HERE (P · W · C · I)"
+            Fonts.drawPixelText(canvas, prompt, padRect.centerX(), padRect.centerY() - Theme.dp(10f), textPaint)
+            textPaint.textAlign = Paint.Align.LEFT
+        } else {
+            trailPaint.color = Theme.fg
+            trailPaint.strokeWidth = Theme.dp(4f)
+            for (s in strokes) {
+                if (s.size < 2) continue
+                trailPath.reset()
+                trailPath.moveTo(s[0].x, s[0].y)
+                for (i in 1 until s.size) trailPath.lineTo(s[i].x, s[i].y)
+                canvas.drawPath(trailPath, trailPaint)
+            }
+        }
+
+        // Control dock
+        val dockL = margin
+        val dockR = w - margin
+        val innerW = (dockR - dockL) - pad * 2f
+        val innerL = dockL + pad
+        DrawKit.drawCrispBorder(canvas, dockL, dockT, dockR, dockB, Theme.borderPx, Theme.fgStrokePaint)
+
+        Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.fg)
+        val sFm = textPaint.fontMetrics
+        canvas.drawText(statusText, innerL, dockT + pad - sFm.ascent, textPaint)
+
+        val btnY = dockT + pad + Theme.dp(24f)
+        val gap = Theme.dp(8f)
+        if (recordForLetter != null) {
+            val halfW = (innerW - gap) * 0.5f
+            drawDockBtn(canvas, RectF(innerL, btnY, innerL + halfW, btnY + btnH), "CLEAR", filled = false) {
+                strokes.clear()
+                statusText = "${savedCount()}/8 saved · draw '$recordForLetter' variation"
+                invalidate()
+            }
+            drawDockBtn(canvas, RectF(innerL + halfW + gap, btnY, innerL + innerW, btnY + btnH), "ADD SHAPE (${savedCount()}/8)", filled = strokes.isNotEmpty()) {
+                if (strokes.isNotEmpty()) {
+                    val encoded = DrawGestureRecognizer.encodeStrokes(strokes)
+                    if (encoded.isNotEmpty()) {
+                        val key = recordForLetter.uppercase()
+                        val map = prefs.customDrawTemplates.toMutableMap()
+                        map[key] = DrawGestureRecognizer.appendCustomInstance(map[key], encoded, maxInstances = 8)
+                        prefs.customDrawTemplates = map
+                        strokes.clear()
+                        statusText = "Added! Now ${savedCount()}/8 variations saved"
+                        invalidate()
+                    }
+                }
+            }
+        } else {
+            drawDockBtn(canvas, RectF(innerL, btnY, innerL + innerW, btnY + btnH), "CLEAR PAD", filled = false) {
+                strokes.clear()
+                statusText = "Draw P, W, C, I or any assigned letter (supports multi-stroke)"
+                invalidate()
+            }
+        }
+    }
+
+    private fun drawDockBtn(canvas: Canvas, rect: RectF, label: String, filled: Boolean, onTap: () -> Unit) {
+        if (filled) {
+            fillPaint.style = Paint.Style.FILL
+            fillPaint.color = Theme.fg
+            canvas.drawRect(rect, fillPaint)
+            Fonts.applyPixel(textPaint, Theme.dp(9.5f), Theme.ink, 0.08f)
+        } else {
+            DrawKit.drawCrispBorder(canvas, rect.left, rect.top, rect.right, rect.bottom, Theme.borderPx, Theme.fgStrokePaint)
+            Fonts.applyPixel(textPaint, Theme.dp(9.5f), Theme.fg, 0.08f)
+        }
+        textPaint.textAlign = Paint.Align.CENTER
+        val fm = textPaint.fontMetrics
+        Fonts.drawPixelText(canvas, label, rect.centerX(), rect.centerY() - (fm.ascent + fm.descent) * 0.5f, textPaint)
+        textPaint.textAlign = Paint.Align.LEFT
+        hitZones.add(RectF(rect.left, rect.top - Theme.dp(4f), rect.right, rect.bottom + Theme.dp(4f)) to onTap)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val x = event.x
+        val y = event.y
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = x; downY = y; moved = false
+                if (padRect.contains(x, y)) {
+                    drawingInPad = true
+                    if (recordForLetter == null && strokes.size >= 4) strokes.clear()
+                    val s = ArrayList<DrawGestureRecognizer.StrokePt>()
+                    s.add(DrawGestureRecognizer.StrokePt(x, y))
+                    strokes.add(s)
+                    invalidate()
+                } else {
+                    drawingInPad = false
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (abs(x - downX) > touchSlop || abs(y - downY) > touchSlop) moved = true
+                if (drawingInPad) {
+                    val cur = strokes.lastOrNull()
+                    if (cur != null && padRect.contains(x, y)) {
+                        val prev = cur.lastOrNull()
+                        if (prev == null || kotlin.math.hypot(x - prev.x, y - prev.y) >= 2.5f) {
+                            cur.add(DrawGestureRecognizer.StrokePt(x, y))
+                            invalidate()
+                        }
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (drawingInPad) {
+                    drawingInPad = false
+                    val cur = strokes.lastOrNull()
+                    if (cur != null) {
+                        val endPt = if (cur.size == 1 && kotlin.math.hypot(x - cur[0].x, y - cur[0].y) < 2f) {
+                            DrawGestureRecognizer.StrokePt(x + 2f, y + 2f)
+                        } else {
+                            DrawGestureRecognizer.StrokePt(x, y)
+                        }
+                        cur.add(endPt)
+                    }
+                    if (recordForLetter == null) {
+                        val match = DrawGestureRecognizer.recognize(strokes, prefs.drawShortcuts.keys, prefs.customDrawTemplates)
+                        statusText = if (match != null) {
+                            val target = appRepo.drawShortcutLabel(match.letter)
+                            "Matched '${match.letter}' (${(match.confidence * 100).toInt()}%) -> $target"
+                        } else {
+                            "No match (${strokes.size} stroke) — add stroke/dot or clear"
+                        }
+                    } else {
+                        statusText = "${strokes.size} stroke(s) captured · tap ADD SHAPE to save"
+                    }
+                    invalidate()
+                    return true
+                }
                 if (!moved) {
                     for (i in hitZones.indices.reversed()) {
                         if (hitZones[i].first.contains(x, y)) {

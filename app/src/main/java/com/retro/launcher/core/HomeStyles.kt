@@ -44,6 +44,11 @@ object HomeStyles {
         HomeStyleSpec("peaks", "Topography", "Stepped mountain contours"),
         HomeStyleSpec("matrix", "Bitfield", "Falling dot-matrix columns"),
         HomeStyleSpec("compass", "Compass", "Surveyor azimuth dial"),
+        HomeStyleSpec("spectrum", "Spectrum LED", "Bottom-up square pixel analyzer blocks"),
+        HomeStyleSpec("blocks", "Pixel Blocks", "Floating monochrome pixel mosaic"),
+        HomeStyleSpec("checker", "Dither Fade", "Gradual bottom-up dithered checker mesh"),
+        HomeStyleSpec("horizon", "Scan Horizon", "Minimal OLED scanline band"),
+        HomeStyleSpec("terminal_grid", "Micro Grid", "Fine architectural ledger squares"),
     )
 
     fun find(id: String?): HomeStyleSpec = ALL.firstOrNull { it.id == id } ?: ALL[0]
@@ -675,6 +680,87 @@ object HomeStyles {
                     close()
                 }
                 canvas.drawPath(north, pFill)
+            }
+
+            "spectrum" -> {
+                val cols = if (isThumb) 6 else 10
+                val cw = w / cols
+                val block = (cw * 0.54f).coerceAtLeast(2f)
+                val stepY = cw * 0.92f
+                val maxRows = ((h * 0.88f) / stepY).toInt().coerceIn(3, 14)
+                val weights = floatArrayOf(0.55f, 0.72f, 0.36f, 0.48f, 0.78f, 0.92f, 0.44f, 0.68f, 0.38f, 0.62f)
+                val bot = r.bottom - (cw - block) * 0.5f
+                for (c in 0 until cols) {
+                    val x = r.left + c * cw + (cw - block) * 0.5f
+                    val colH = (maxRows * weights[c % weights.size]).roundToInt().coerceIn(2, maxRows)
+                    for (row in 0 until colH) {
+                        val yBot = bot - row * stepY
+                        val p = if (row == colH - 1 && c == 5) pFill else pSoft
+                        canvas.drawRect(x, yBot - block, x + block, yBot, p)
+                    }
+                }
+            }
+
+            "blocks" -> {
+                val cols = if (isThumb) 6 else 9
+                val cw = w / cols
+                val block = (cw * 0.56f).coerceAtLeast(2f)
+                val rows = (h / cw).toInt().coerceIn(4, 16)
+                for (row in 0 until rows) {
+                    val density = 0.2f + (row / rows.toFloat()) * 0.6f
+                    for (c in 0 until cols) {
+                        val hash = ((c * 17 + row * 31) % 10) / 10f
+                        if (hash < density) {
+                            val x = r.left + c * cw + (cw - block) * 0.5f
+                            val y = r.top + row * cw + (cw - block) * 0.5f
+                            val p = if ((c + row * 7) % 11 == 0) pFill else pSoft
+                            canvas.drawRect(x, y, x + block, y + block, p)
+                        }
+                    }
+                }
+            }
+
+            "checker" -> {
+                val cols = if (isThumb) 8 else 14
+                val cell = w / cols
+                val rows = (h / cell).toInt().coerceIn(6, 26)
+                for (row in 0 until rows) {
+                    val yFrac = row / rows.toFloat()
+                    if (yFrac < 0.25f) continue
+                    for (c in 0 until cols) {
+                        if ((row + c) % 2 == 0 && (yFrac > 0.55f || (c * 3 + row) % 3 == 0)) {
+                            val x = r.left + c * cell
+                            val y = r.top + row * cell
+                            canvas.drawRect(x + 1f, y + 1f, x + cell - 1f, y + cell - 1f, pSoft)
+                        }
+                    }
+                }
+            }
+
+            "horizon" -> {
+                val startY = r.top + h * 0.56f
+                val step = if (isThumb) Theme.dp(2.5f) else Theme.dp(4f)
+                var y = startY
+                var idx = 0
+                while (y < r.bottom) {
+                    canvas.drawLine(r.left, y, r.right, y, if (idx % 3 == 0) pStroke else pSoftStroke)
+                    y += step
+                    idx++
+                }
+            }
+
+            "terminal_grid" -> {
+                val step = if (isThumb) (w / 6f).coerceAtLeast(5f) else Theme.dp(28f)
+                var x = r.left + step * 0.5f
+                while (x < r.right) {
+                    canvas.drawLine(x, r.top, x, r.bottom, pSoftStroke)
+                    x += step
+                }
+                var y = r.top + step * 0.5f
+                while (y < r.bottom) {
+                    canvas.drawLine(r.left, y, r.right, y, pSoftStroke)
+                    y += step
+                }
             }
         }
     }

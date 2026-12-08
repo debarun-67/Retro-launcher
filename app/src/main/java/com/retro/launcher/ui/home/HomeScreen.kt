@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.retro.launcher.core.BgExecutor
+import com.retro.launcher.core.DrawGestureRecognizer
 import com.retro.launcher.core.FolderLogoStyle
 import com.retro.launcher.core.Fonts
 import com.retro.launcher.core.HomeDesign
@@ -72,7 +73,7 @@ class HomeScreen(
 
     override val view: View get() = this
 
-    private enum class DragAxis { NONE, HORIZ_PAGE, VERT, DRAG_TAB, DRAG_APP, DRAG_WIDGET }
+    private enum class DragAxis { NONE, HORIZ_PAGE, VERT, DRAG_TAB, DRAG_APP, DRAG_WIDGET, DRAW_STROKE }
 
     private class FolderQuadHit(val rect: RectF, val app: AppEntry?, val folder: AppFolder)
     private class PageAppHit(val rect: RectF, val app: AppEntry)
@@ -172,6 +173,23 @@ class HomeScreen(
     private val activeFolderExpandHits = ArrayList<Pair<RectF, AppFolder>>()
     private val activeFolderCardHits = ArrayList<Pair<RectF, AppFolder>>()
     private val activeEmptyHits = ArrayList<EmptyActionHit>()
+    private val activeDrawBoardRect = RectF()
+    private val activeWidgetRects = ArrayList<RectF>()
+
+    private var downInEmptyDrawPad = false
+    private val drawStrokes = ArrayList<ArrayList<DrawGestureRecognizer.StrokePt>>()
+    private val drawTrailPath = Path()
+    private val drawTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.SQUARE
+        strokeJoin = Paint.Join.MITER
+    }
+    private var drawToastText: String? = null
+    private val pendingDrawFinalizeRunnable = Runnable { finalizeDrawStrokes() }
+    private val clearDrawToastRunnable = Runnable {
+        drawToastText = null
+        invalidate()
+    }
 
     private var pageClipBottomY = 0f
 
@@ -256,6 +274,10 @@ class HomeScreen(
         clearLongPress()
         removeCallbacks(autoRelockRunnable)
         removeCallbacks(idleRelockRunnable)
+        removeCallbacks(pendingDrawFinalizeRunnable)
+        removeCallbacks(clearDrawToastRunnable)
+        drawStrokes.clear()
+        drawToastText = null
         layoutUnlocked = false
         draggingTabIdx = -1
         draggingAppIdx = -1
@@ -491,6 +513,8 @@ class HomeScreen(
         activeFolderExpandHits.clear()
         activeFolderCardHits.clear()
         activeEmptyHits.clear()
+        activeDrawBoardRect.setEmpty()
+        activeWidgetRects.clear()
         settingsRect.setEmpty()
         if (currentPage != 0) {
             tempRect.setEmpty()
@@ -518,6 +542,9 @@ class HomeScreen(
             canvas.restore()
         }
         canvas.restore()
+
+        // 7. Retro Empty-Space Draw Board Ink Trail & Launch Status Badge
+        drawDrawBoardOverlay(canvas)
     }
 
     private fun drawUnlockedArrangeBar(
@@ -754,15 +781,20 @@ class HomeScreen(
 
             val zoneBot = pageClipBottomY
 
-            if (design == HomeDesign.SPLIT_DECK) {
+            if (design == HomeDesign.SPLIT_DECK || design == HomeDesign.RAIL_LEFT) {
                 val deckZoneTop = (ruleY + Theme.borderPx + Theme.dp(11f)).roundToInt().toFloat()
                 val availDeckH = (zoneBot - deckZoneTop).coerceAtLeast(Theme.dp(120f))
-                val stackW = (contentW * 0.36f).roundToInt().toFloat()
+                val isSpine = (design == HomeDesign.RAIL_LEFT)
+                val stackW = (contentW * (if (isSpine) 0.30f else 0.36f)).roundToInt().toFloat()
                 val deckGap = Theme.dp(10f)
                 val rightL = margin + stackW + deckGap
                 val rightW = (w - margin - rightL).coerceAtLeast(80f)
 
-                val stackH = RetroHomeRenderer.measureVerticalInfoStackHeight(metricItems.size)
+                val stackH = if (isSpine) {
+                    RetroHomeRenderer.measureVerticalSpineHeight(metricItems.size)
+                } else {
+                    RetroHomeRenderer.measureVerticalInfoStackHeight(metricItems.size)
+                }
                 val hintExtra = if (hint != null) Theme.dp(20f) else 0f
                 val appMetrics = RetroHomeRenderer.measureAppsBlock(
                     design = design,
@@ -789,15 +821,28 @@ class HomeScreen(
 
                 drawWidgetsInEmptyZone(canvas, w, margin, contentW, emptyTop, emptyBot, pageWidgets, now, editMode, recordHits)
 
-                val stackBot = RetroHomeRenderer.drawVerticalInfoStack(
-                    canvas = canvas,
-                    left = margin,
-                    stackW = stackW,
-                    stackTop = deckTop,
-                    cells = metricItems,
-                    textPaint = textPaint,
-                    cellRectsOut = if (recordHits) infoCellRects else null,
-                )
+                val stackBot = if (isSpine) {
+                    RetroHomeRenderer.drawVerticalSpineMetrics(
+                        canvas = canvas,
+                        left = margin,
+                        stackW = stackW,
+                        stackTop = deckTop,
+                        cells = metricItems,
+                        textPaint = textPaint,
+                        drawPaint = drawPaint,
+                        cellRectsOut = if (recordHits) infoCellRects else null,
+                    )
+                } else {
+                    RetroHomeRenderer.drawVerticalInfoStack(
+                        canvas = canvas,
+                        left = margin,
+                        stackW = stackW,
+                        stackTop = deckTop,
+                        cells = metricItems,
+                        textPaint = textPaint,
+                        cellRectsOut = if (recordHits) infoCellRects else null,
+                    )
+                }
                 if (hint != null) {
                     Fonts.applyMono(textPaint, Theme.dp(8.5f), Theme.dim)
                     val hEll = TextUtils.ellipsize(hint, textPaint, stackW, TextUtils.TruncateAt.END).toString()
@@ -824,6 +869,77 @@ class HomeScreen(
                 )
                 drawFloatingDraggedApp(canvas, recordHits, editMode, pageIdx, pageApps, design)
                 cursorY = max(stackBot + hintExtra, appsBot)
+            } else if (design == HomeDesign.BOTTOM_HUD) {
+                val upperTop = (ruleY + Theme.borderPx + Theme.dp(12f)).roundToInt().toFloat()
+                val hintExtra = if (hint != null) Theme.dp(18f) else 0f
+                val hudH = RetroHomeRenderer.measureBottomHudHeight() + hintExtra
+                val availUpperH = (zoneBot - hudH - Theme.dp(8f) - upperTop).coerceAtLeast(Theme.homeRowPitch)
+                val appMetrics = RetroHomeRenderer.measureAppsBlock(
+                    design = design,
+                    appCount = appItems.size,
+                    availZoneH = availUpperH,
+                    hasWidgets = pageWidgets.isNotEmpty(),
+                    isSplitSide = false,
+                    apps = appItems,
+                    blockW = contentW,
+                    textPaint = textPaint,
+                )
+                val layout = HomeLayoutMath.bottomHudLayout(
+                    upperTop = upperTop,
+                    zoneBot = zoneBot,
+                    hudHeight = hudH,
+                    appsHeight = appMetrics.totalHeight,
+                    alignBottom = prefs.homeAppsAlignBottom,
+                    gap = Theme.dp(8f),
+                )
+                val appsTop = layout[0]
+                val emptyTop = layout[1]
+                val emptyBot = layout[2]
+                val hudTop = layout[3]
+
+                drawWidgetsInEmptyZone(canvas, w, margin, contentW, emptyTop, emptyBot, pageWidgets, now, editMode, recordHits)
+
+                if (appItems.isNotEmpty()) {
+                    RetroHomeRenderer.drawAppsBlock(
+                        canvas = canvas,
+                        left = margin,
+                        blockW = contentW,
+                        appsTop = appsTop,
+                        design = design,
+                        apps = appItems,
+                        metrics = appMetrics,
+                        editMode = editMode,
+                        draggingAppIdx = if (recordHits) draggingAppIdx else -1,
+                        textPaint = textPaint,
+                        drawPaint = drawPaint,
+                        bitmapPaint = bitmapPaint,
+                        onRecordAppHit = if (recordHits) { rect, i -> activeAppHits.add(PageAppHit(rect, pageApps[i])) } else null,
+                    )
+                    drawFloatingDraggedApp(canvas, recordHits, editMode, pageIdx, pageApps, design)
+                }
+
+                val hudBot = RetroHomeRenderer.drawBottomHudTelemetry(
+                    canvas = canvas,
+                    margin = margin,
+                    contentW = contentW,
+                    hudTop = hudTop,
+                    dateStr = dateStr,
+                    weatherShort = if (prefs.weatherEnabled) weather.formattedShortTemp(prefs.weatherTempC) else "",
+                    cells = metricItems,
+                    textPaint = textPaint,
+                    drawPaint = drawPaint,
+                    cellRectsOut = if (recordHits) infoCellRects else null,
+                )
+                if (hint != null) {
+                    Fonts.applyMono(textPaint, Theme.dp(9f), Theme.dim)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(hint, w * 0.5f, hudBot + Theme.dp(12f), textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (recordHits) hintRect.set(margin, hudBot, w - margin, hudBot + Theme.dp(18f))
+                } else if (recordHits) {
+                    hintRect.setEmpty()
+                }
+                cursorY = hudBot + hintExtra
             } else {
                 val boxTop = (ruleY + Theme.borderPx + Theme.dp(11f)).roundToInt().toFloat()
                 val boxBot = RetroHomeRenderer.drawHorizontalInfoStrip(
@@ -983,6 +1099,9 @@ class HomeScreen(
         editMode: Boolean,
         recordHits: Boolean,
     ) {
+        if (recordHits && emptyBot - emptyTop >= Theme.dp(52f)) {
+            activeDrawBoardRect.set(margin, emptyTop, w - margin, emptyBot)
+        }
         if (editMode && emptyBot - emptyTop > Theme.dp(32f)) {
             DrawKit.drawDottedHLine(canvas, margin, w - margin, emptyTop, Theme.dottedStep, Theme.dimPaint)
             DrawKit.drawDottedHLine(canvas, margin, w - margin, emptyBot, Theme.dottedStep, Theme.dimPaint)
@@ -1001,7 +1120,98 @@ class HomeScreen(
                 draggingWidgetId = draggingWidgetId,
                 hitsOut = hits,
             )
+            if (recordHits) {
+                for (h in hits) activeWidgetRects.add(RectF(h.rect))
+            }
         }
+        if (recordHits && !editMode && prefs.drawPadEnabled && prefs.drawPadHintShown && emptyBot - emptyTop >= Theme.dp(74f)) {
+            val shortcuts = prefs.drawShortcuts.keys.sorted()
+            val hintKeys = if (shortcuts.isEmpty()) "DRAW" else "DRAW  " + shortcuts.take(5).joinToString(" · ")
+            Fonts.applyPixel(textPaint, Theme.dp(8f), Theme.dim, 0.12f)
+            val prevAlpha = textPaint.alpha
+            textPaint.alpha = 115
+            textPaint.textAlign = Paint.Align.RIGHT
+            val tickLen = Theme.dp(5f)
+            val bY = emptyBot - Theme.dp(6f)
+            // Tiny bottom corner guide brackets in empty draw zone
+            drawPaint.style = Paint.Style.FILL
+            drawPaint.color = Theme.dim
+            drawPaint.alpha = 85
+            canvas.drawRect(margin, bY - tickLen, margin + 1.5f, bY, drawPaint)
+            canvas.drawRect(margin, bY - 1.5f, margin + tickLen, bY, drawPaint)
+            canvas.drawRect(w - margin - 1.5f, bY - tickLen, w - margin, bY, drawPaint)
+            canvas.drawRect(w - margin - tickLen, bY - 1.5f, w - margin, bY, drawPaint)
+            drawPaint.alpha = 255
+            canvas.drawText(hintKeys, w - margin - Theme.dp(8f), bY - Theme.dp(4f), textPaint)
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.alpha = prevAlpha
+        }
+    }
+
+    private fun drawDrawBoardOverlay(canvas: Canvas) {
+        if (drawStrokes.isNotEmpty()) {
+            drawTrailPaint.color = Theme.fg
+            drawTrailPaint.strokeWidth = Theme.dp(3.4f)
+            for (stroke in drawStrokes) {
+                if (stroke.size < 2) continue
+                drawTrailPath.reset()
+                drawTrailPath.moveTo(stroke[0].x, stroke[0].y)
+                for (i in 1 until stroke.size) {
+                    drawTrailPath.lineTo(stroke[i].x, stroke[i].y)
+                }
+                canvas.drawPath(drawTrailPath, drawTrailPaint)
+            }
+            val tip = drawStrokes.lastOrNull()?.lastOrNull()
+            if (tip != null) {
+                val r = Theme.dp(3.5f)
+                drawPaint.style = Paint.Style.FILL
+                drawPaint.color = Theme.fg
+                canvas.drawRect(tip.x - r, tip.y - r, tip.x + r, tip.y + r, drawPaint)
+            }
+        }
+        val msg = drawToastText
+        if (!msg.isNullOrEmpty()) {
+            val anchor = if (!activeDrawBoardRect.isEmpty) activeDrawBoardRect else RectF(Theme.homeMarginH, pageClipBottomY - Theme.dp(80f), width - Theme.homeMarginH, pageClipBottomY)
+            Fonts.applyPixel(textPaint, Theme.dp(9.5f), Theme.ink, 0.08f)
+            val tw = textPaint.measureText(msg)
+            val pillW = min(width - Theme.homeMarginH * 2f, tw + Theme.dp(24f))
+            val pillH = Theme.dp(28f)
+            val cx = anchor.centerX()
+            val cy = anchor.centerY()
+            val pr = RectF(cx - pillW * 0.5f, cy - pillH * 0.5f, cx + pillW * 0.5f, cy + pillH * 0.5f)
+            canvas.drawRect(pr, Theme.fillPaint)
+            DrawKit.drawCrispBorder(canvas, pr.left, pr.top, pr.right, pr.bottom, Theme.borderPx, Theme.bgPaint.apply { style = Paint.Style.STROKE; strokeWidth = Theme.borderPx })
+            Theme.bgPaint.style = Paint.Style.FILL
+            val fm = textPaint.fontMetrics
+            textPaint.textAlign = Paint.Align.CENTER
+            Fonts.drawPixelText(canvas, msg, pr.centerX(), pr.centerY() - (fm.ascent + fm.descent) * 0.5f, textPaint)
+            textPaint.textAlign = Paint.Align.LEFT
+        }
+    }
+
+    private fun finalizeDrawStrokes() {
+        removeCallbacks(pendingDrawFinalizeRunnable)
+        if (drawStrokes.isEmpty()) return
+        val copy = drawStrokes.map { it.toList() }
+        drawStrokes.clear()
+        val shortcuts = prefs.drawShortcuts
+        val match = DrawGestureRecognizer.recognize(copy, shortcuts.keys, prefs.customDrawTemplates)
+        if (match != null && !shortcuts[match.letter].isNullOrBlank()) {
+            val launched = appRepo.launchDrawShortcut(
+                letter = match.letter,
+                onOpenSearch = onOpenSearch,
+                onOpenDrawer = onOpenDrawer,
+                onOpenInsights = { host.openInsights() },
+                onOpenSettings = onOpenSettings,
+            )
+            if (launched != null) {
+                performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                drawToastText = "${match.letter} -> ${launched.uppercase()}"
+                removeCallbacks(clearDrawToastRunnable)
+                postDelayed(clearDrawToastRunnable, 1100L)
+            }
+        }
+        invalidate()
     }
 
     private fun drawFloatingDraggedApp(
@@ -1257,9 +1467,12 @@ class HomeScreen(
                 draggingTabIdx = -1
                 draggingAppIdx = -1
                 draggingWidgetId = null
+                downInEmptyDrawPad = false
 
                 // If edit/arrange mode is active, check draggable tab chip, widget, or app
                 if (isEditActive()) {
+                    removeCallbacks(pendingDrawFinalizeRunnable)
+                    drawStrokes.clear()
                     scheduleIdleRelock()
                     val tIdx = tabChipRects.indexOfFirst { it.contains(x, y) }
                     if (tIdx >= 0) {
@@ -1288,6 +1501,8 @@ class HomeScreen(
                     val contentY = y + pageScrollY[p]
                     if (!settingsRect.contains(x, contentY)) {
                         if (p == foldersPageIdx()) {
+                            removeCallbacks(pendingDrawFinalizeRunnable)
+                            drawStrokes.clear()
                             downFolder = activeFolderCardHits.firstOrNull { it.first.contains(x, contentY) }?.second
                             if (downFolder != null) {
                                 postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
@@ -1301,7 +1516,25 @@ class HomeScreen(
                                 downInfoCellIndex = infoCellRects.indexOfFirst { it.contains(x, contentY) }
                             }
                             if (downAppIndex >= 0 || downInfoCellIndex >= 0 || downWidgetIndex >= 0) {
+                                removeCallbacks(pendingDrawFinalizeRunnable)
+                                drawStrokes.clear()
                                 postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                            } else if (
+                                prefs.drawPadEnabled &&
+                                pageMaxScrollY[p] <= 0.5f &&
+                                activeDrawBoardRect.contains(x, contentY) &&
+                                !tempRect.contains(x, contentY) &&
+                                !hintRect.contains(x, contentY)
+                            ) {
+                                downInEmptyDrawPad = true
+                                if (drawStrokes.isNotEmpty()) {
+                                    removeCallbacks(pendingDrawFinalizeRunnable)
+                                    val nextStroke = ArrayList<DrawGestureRecognizer.StrokePt>()
+                                    nextStroke.add(DrawGestureRecognizer.StrokePt(x, y))
+                                    drawStrokes.add(nextStroke)
+                                    dragAxis = DragAxis.DRAW_STROKE
+                                    suppressTap = true
+                                }
                             }
                         }
                     }
@@ -1313,6 +1546,18 @@ class HomeScreen(
                 velocityTracker?.addMovement(event)
                 val dxDown = x - downX
                 val dyDown = y - downY
+
+                if (dragAxis == DragAxis.DRAW_STROKE) {
+                    val cur = drawStrokes.lastOrNull()
+                    if (cur != null) {
+                        val prev = cur.lastOrNull()
+                        if (prev == null || kotlin.math.hypot(x - prev.x, y - prev.y) >= 2.5f) {
+                            cur.add(DrawGestureRecognizer.StrokePt(x, y))
+                            invalidate()
+                        }
+                    }
+                    return true
+                }
 
                 if (dragAxis == DragAxis.DRAG_TAB) {
                     dragTabCurX = x
@@ -1397,7 +1642,17 @@ class HomeScreen(
                 }
 
                 if (dragAxis == DragAxis.NONE) {
-                    if (totPages > 1 && abs(dxDown) > touchSlop * 0.75f && abs(dxDown) > abs(dyDown) && downY < pageClipBottomY) {
+                    if (downInEmptyDrawPad && (abs(dxDown) > touchSlop || abs(dyDown) > touchSlop)) {
+                        val s = ArrayList<DrawGestureRecognizer.StrokePt>()
+                        s.add(DrawGestureRecognizer.StrokePt(downX, downY))
+                        s.add(DrawGestureRecognizer.StrokePt(x, y))
+                        drawStrokes.add(s)
+                        dragAxis = DragAxis.DRAW_STROKE
+                        drawToastText = null
+                        removeCallbacks(clearDrawToastRunnable)
+                        invalidate()
+                        return true
+                    } else if (totPages > 1 && abs(dxDown) > touchSlop * 0.75f && abs(dxDown) > abs(dyDown) && downY < pageClipBottomY) {
                         dragAxis = DragAxis.HORIZ_PAGE
                     } else if (abs(dyDown) > touchSlop) {
                         dragAxis = DragAxis.VERT
@@ -1426,6 +1681,11 @@ class HomeScreen(
                 if (dragAxis == DragAxis.HORIZ_PAGE && width > 0) {
                     snapToPage((pageScrollX / width).roundToInt(), animate = true)
                 }
+                if (dragAxis == DragAxis.DRAW_STROKE) {
+                    removeCallbacks(pendingDrawFinalizeRunnable)
+                    drawStrokes.clear()
+                }
+                downInEmptyDrawPad = false
                 draggingTabIdx = -1
                 draggingAppIdx = -1
                 draggingWidgetId = null
@@ -1440,6 +1700,48 @@ class HomeScreen(
                 val idx = downAppIndex
                 val wIdx = downWidgetIndex
                 clearLongPress()
+
+                if (dragAxis == DragAxis.DRAW_STROKE) {
+                    recycleTracker()
+                    dragAxis = DragAxis.NONE
+                    suppressTap = false
+                    downInEmptyDrawPad = false
+                    val p = currentPage.coerceIn(0, pageScrollY.lastIndex)
+                    val cur = drawStrokes.lastOrNull()
+                    if (cur != null) {
+                        val endPt = if (cur.size == 1 && kotlin.math.hypot(x - cur[0].x, y - cur[0].y) < 2f) {
+                            DrawGestureRecognizer.StrokePt(x + 2f, y + 2f)
+                        } else {
+                            DrawGestureRecognizer.StrokePt(x, y)
+                        }
+                        cur.add(endPt)
+                    }
+                    if (drawStrokes.size == 1) {
+                        val s0 = drawStrokes[0]
+                        if (pageMaxScrollY[p] <= 0.5f && prefs.appDrawerEnabled && DrawGestureRecognizer.isUpwardDrawerSwipe(s0, Theme.dp(56f))) {
+                            drawStrokes.clear()
+                            invalidate()
+                            onOpenDrawer()
+                            return true
+                        }
+                        if (totPages > 1) {
+                            val hDir = DrawGestureRecognizer.isHorizontalPageSwipe(s0, width * 0.16f)
+                            if (hDir != 0) {
+                                drawStrokes.clear()
+                                snapToPage(downPage + hDir, animate = true)
+                                return true
+                            }
+                        }
+                    }
+                    if (DrawGestureRecognizer.shouldWaitForExtendedStroke(drawStrokes, prefs.drawShortcuts.keys, prefs.customDrawTemplates)) {
+                        removeCallbacks(pendingDrawFinalizeRunnable)
+                        postDelayed(pendingDrawFinalizeRunnable, 650L)
+                        invalidate()
+                        return true
+                    }
+                    finalizeDrawStrokes()
+                    return true
+                }
 
                 if (dragAxis == DragAxis.DRAG_TAB || dragAxis == DragAxis.DRAG_APP || dragAxis == DragAxis.DRAG_WIDGET) {
                     recycleTracker()

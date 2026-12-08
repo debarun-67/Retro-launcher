@@ -2,6 +2,7 @@ package com.retro.launcher.ui.home
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.text.TextPaint
 import android.text.TextUtils
@@ -13,6 +14,7 @@ import com.retro.launcher.core.Theme
 import com.retro.launcher.data.WeatherFormat
 import com.retro.launcher.ui.DrawKit
 import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -178,6 +180,47 @@ object RetroHomeRenderer {
                 val pitch = Theme.dp(54f)
                 BlockMetrics(cols, pitch, rows * pitch, 0f)
             }
+            HomeDesign.RETICLE -> {
+                val cols = 3
+                val rows = ceil(appCount / cols.toFloat()).toInt().coerceAtLeast(1)
+                val pitch = Theme.dp(74f)
+                BlockMetrics(cols, pitch, rows * pitch, 0f)
+            }
+            HomeDesign.ORBITAL -> {
+                val cols = 3
+                val rows = ceil(appCount / cols.toFloat()).toInt().coerceAtLeast(1)
+                val pitch = Theme.dp(76f)
+                BlockMetrics(cols, pitch, rows * pitch, 0f)
+            }
+            HomeDesign.BOTTOM_HUD -> {
+                val cols = 4
+                val rows = ceil(appCount / cols.toFloat()).toInt().coerceAtLeast(1)
+                val natural = rows * Theme.homeRowPitch
+                val pitch = if (!hasWidgets && natural <= availZoneH + Theme.dp(16f)) {
+                    min(Theme.homeRowPitch, availZoneH / rows.coerceAtLeast(3))
+                } else {
+                    Theme.homeRowPitch
+                }
+                BlockMetrics(cols, pitch, rows * pitch, 0f)
+            }
+            HomeDesign.RAIL_LEFT -> {
+                val cols = if (isSplitSide && appCount >= 7) 2 else 1
+                val rows = ceil(appCount / cols.toFloat()).toInt().coerceAtLeast(1)
+                val pitch = Theme.dp(if (cols == 1) 36f else 34f)
+                BlockMetrics(cols, pitch, rows * pitch, 0f)
+            }
+            HomeDesign.CAPSULE_MOD -> {
+                val cols = 4
+                val rows = ceil(appCount / cols.toFloat()).toInt().coerceAtLeast(1)
+                val pitch = Theme.dp(74f)
+                BlockMetrics(cols, pitch, rows * pitch, 0f)
+            }
+            HomeDesign.NOTCH_DECK -> {
+                val cols = 3
+                val rows = ceil(appCount / cols.toFloat()).toInt().coerceAtLeast(1)
+                val pitch = Theme.dp(72f)
+                BlockMetrics(cols, pitch, rows * pitch, 0f)
+            }
         }
     }
 
@@ -186,6 +229,17 @@ object RetroHomeRenderer {
         val cellH = Theme.dp(50f)
         val gap = Theme.dp(6f)
         return cellCount * cellH + (cellCount - 1) * gap
+    }
+
+    fun measureVerticalSpineHeight(cellCount: Int): Float {
+        if (cellCount <= 0) return 0f
+        val cellH = Theme.dp(54f)
+        val gap = Theme.dp(8f)
+        return cellCount * cellH + (cellCount - 1) * gap
+    }
+
+    fun measureBottomHudHeight(): Float {
+        return Theme.dateChipH + Theme.dp(6f) + Theme.infoBoxH
     }
 
     fun drawHomeHeader(
@@ -206,6 +260,20 @@ object RetroHomeRenderer {
         settingsRectOut: RectF?,
         tempRectOut: RectF?,
     ): Float {
+        when (design) {
+            HomeDesign.ORBITAL,
+            HomeDesign.RETICLE,
+            HomeDesign.BOTTOM_HUD,
+            HomeDesign.RAIL_LEFT,
+            HomeDesign.CAPSULE_MOD,
+            HomeDesign.NOTCH_DECK,
+            -> return drawCustomTopBar(
+                canvas, w, margin, headerTop, design, dateStr, weatherShort, weatherFull,
+                batteryTempC, weatherEnabled, showPhoneTemp, tempUnit,
+                textPaint, drawPaint, settingsRectOut, tempRectOut,
+            )
+            else -> Unit
+        }
         val chipH = Theme.dateChipH
         val ruleY = (headerTop + chipH).roundToInt().toFloat()
         val headerCy = headerTop + chipH * 0.5f
@@ -272,6 +340,7 @@ object RetroHomeRenderer {
             HomeDesign.TELETEXT, HomeDesign.ORGANIZER, HomeDesign.MATRIX_TAGS, HomeDesign.TYPEWRITER, HomeDesign.DASHBOARD -> {
                 canvas.drawRect(margin, chipTopPx, chipRight, ruleY, Theme.fillPaint)
             }
+            else -> Unit
         }
 
         val chipFm = textPaint.fontMetrics
@@ -567,6 +636,166 @@ object RetroHomeRenderer {
                 }
                 return deckBot
             }
+            HomeDesign.RETICLE -> {
+                val boxBotRT = boxTop + Theme.dp(72f)
+                val cy = (boxTop + boxBotRT) * 0.5f
+                val cx = margin + contentW * 0.5f
+                // Dotted crosshair coordinate grid + outer corner brackets
+                DrawKit.drawDottedHLine(canvas, margin, boxRight, cy, Theme.dottedStep, Theme.dimPaint)
+                for (i in 0 until cellCount) {
+                    val cl = margin + i * cellW
+                    val cr = cl + cellW
+                    cellRectsOut?.add(RectF(cl, boxTop, cr, boxBotRT))
+                    if (i > 0) {
+                        DrawKit.drawDottedVLine(canvas, cl, boxTop, boxBotRT, Theme.dottedStep, Theme.dimPaint)
+                        drawReticleTarget(canvas, cl, cy, Theme.dp(3.5f), drawPaint)
+                    }
+                    val padT = Theme.dp(2f)
+                    drawCellContentsCentered(canvas, cl, boxTop + padT, cellW, boxBotRT - padT, cells[i], design, textPaint)
+                }
+                drawCornerBrackets(canvas, margin, boxTop, boxRight, boxBotRT, Theme.dp(8f), Theme.borderPx, drawPaint)
+                drawReticleTarget(canvas, cx, boxTop, Theme.dp(3f), drawPaint)
+                drawReticleTarget(canvas, cx, boxBotRT, Theme.dp(3f), drawPaint)
+                return boxBotRT
+            }
+            HomeDesign.ORBITAL -> {
+                val dia = min((contentW - Theme.dp(12f)) / cellCount.toFloat(), Theme.dp(86f)).coerceAtLeast(Theme.dp(56f))
+                val orbBot = boxTop + dia + Theme.dp(4f)
+                val totalCirclesW = dia * cellCount
+                val gap = ((contentW - totalCirclesW) / (cellCount - 1).coerceAtLeast(1)).coerceAtLeast(Theme.dp(4f))
+                val startX = margin + (contentW - (totalCirclesW + gap * (cellCount - 1))) * 0.5f
+                val outerR = dia * 0.5f
+                val innerR = (outerR - Theme.dp(3.5f)).coerceAtLeast(outerR * 0.78f)
+                val cy = boxTop + outerR
+                // Subtle orbital equator line behind circles
+                DrawKit.drawDottedHLine(canvas, margin + outerR * 0.5f, boxRight - outerR * 0.5f, cy, Theme.dottedStep * 1.3f, Theme.dimPaint)
+
+                for (i in 0 until cellCount) {
+                    val cl = startX + i * (dia + gap)
+                    val cx = cl + outerR
+                    cellRectsOut?.add(RectF(cx - outerR, cy - outerR, cx + outerR, cy + outerR))
+
+                    canvas.drawCircle(cx, cy, outerR, Theme.bgPaint)
+                    drawPaint.style = Paint.Style.STROKE
+                    drawPaint.strokeWidth = Theme.borderPx
+                    drawPaint.color = Theme.fg
+                    canvas.drawCircle(cx, cy, outerR, drawPaint)
+
+                    // Partial segmented inner ring arc
+                    drawPaint.strokeWidth = 1.5f
+                    drawPaint.color = Theme.dim
+                    val innerRect = RectF(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+                    canvas.drawArc(innerRect, -135f, 90f, false, drawPaint)
+                    canvas.drawArc(innerRect, 45f, 90f, false, drawPaint)
+                    drawPaint.style = Paint.Style.FILL
+
+                    val item = cells[i]
+                    val maxOrbW = (dia * 0.78f).coerceAtLeast(Theme.dp(24f))
+                    Fonts.applyPixel(textPaint, Theme.dp(7.5f), Theme.homeLabel, 0.1f)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    val capText = TextUtils.ellipsize(item.caption, textPaint, maxOrbW, TextUtils.TruncateAt.END).toString()
+                    Fonts.drawPixelText(canvas, capText, cx, cy - Theme.dp(9.5f), textPaint)
+
+                    Fonts.applyMono(textPaint, Theme.dp(13f), Theme.fg)
+                    val valFm = textPaint.fontMetrics
+                    val valText = TextUtils.ellipsize(item.value, textPaint, maxOrbW, TextUtils.TruncateAt.END).toString()
+                    canvas.drawText(valText, cx, cy + Theme.dp(8f) - (valFm.ascent + valFm.descent) * 0.2f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    drawCellDots(canvas, cx, cy + outerR - Theme.dp(11f), item)
+                }
+                return orbBot
+            }
+            HomeDesign.CAPSULE_MOD -> {
+                val capH = Theme.dp(80f)
+                val capBot = boxTop + capH
+                val orbDia = min(capH, (contentW * 0.36f)).coerceAtLeast(Theme.dp(56f))
+                val orbR = orbDia * 0.5f
+                val orbCx = margin + orbR
+                val orbCy = boxTop + orbR
+
+                // Left primary circular telemetry bubble (Cell 0)
+                if (cells.isNotEmpty()) {
+                    val item = cells[0]
+                    cellRectsOut?.add(RectF(margin, boxTop, margin + orbDia, boxTop + orbDia))
+                    canvas.drawCircle(orbCx, orbCy, orbR, Theme.fillPaint)
+                    val maxOrbW = (orbDia * 0.78f).coerceAtLeast(Theme.dp(24f))
+                    Fonts.applyPixel(textPaint, Theme.dp(7.8f), Theme.ink, 0.1f)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    Fonts.drawPixelText(canvas, TextUtils.ellipsize(item.caption, textPaint, maxOrbW, TextUtils.TruncateAt.END).toString(), orbCx, orbCy - Theme.dp(9f), textPaint)
+                    Fonts.applyMono(textPaint, Theme.dp(14.5f), Theme.ink)
+                    val vFm = textPaint.fontMetrics
+                    canvas.drawText(TextUtils.ellipsize(item.value, textPaint, maxOrbW, TextUtils.TruncateAt.END).toString(), orbCx, orbCy + Theme.dp(9f) - (vFm.ascent + vFm.descent) * 0.25f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (item.pageCount > 1) {
+                        val dotSz = Theme.pageDotSize * 0.85f
+                        val dotGap = dotSz * 1.1f
+                        val totDotW = item.pageCount * dotSz + (item.pageCount - 1) * dotGap
+                        var dx = orbCx - totDotW * 0.5f
+                        val dy = orbCy + orbR - Theme.dp(10f)
+                        for (dp in 0 until item.pageCount) {
+                            drawPaint.color = Theme.ink
+                            drawPaint.alpha = if (dp == item.currentPage) 255 else 110
+                            canvas.drawRect(dx, dy, dx + dotSz, dy + dotSz, drawPaint)
+                            dx += dotSz + dotGap
+                        }
+                        drawPaint.alpha = 255
+                    }
+                }
+
+                // Right 2 stacked stadium pill bubbles (Cells 1, 2)
+                val pillL = margin + orbDia + Theme.dp(8f)
+                val pillW = (boxRight - pillL).coerceAtLeast(48f)
+                val pillGap = Theme.dp(6f)
+                val pillH = (capH - pillGap) * 0.5f
+                val pillRad = pillH * 0.5f
+                for (k in 0 until min(2, cells.size - 1)) {
+                    val item = cells[k + 1]
+                    val pt = boxTop + k * (pillH + pillGap)
+                    val pb = pt + pillH
+                    cellRectsOut?.add(RectF(pillL, pt, boxRight, pb))
+                    drawPaint.style = Paint.Style.STROKE
+                    drawPaint.strokeWidth = Theme.borderPx
+                    drawPaint.color = Theme.fg
+                    canvas.drawRoundRect(RectF(pillL, pt, boxRight, pb), pillRad, pillRad, drawPaint)
+                    drawPaint.style = Paint.Style.FILL
+
+                    val padX = Theme.dp(14f)
+                    val cy = (pt + pb) * 0.5f
+                    Fonts.applyPixel(textPaint, Theme.dp(8.5f), Theme.dim, 0.1f)
+                    val cFm = textPaint.fontMetrics
+                    val capW = (pillW * 0.42f).coerceAtLeast(24f)
+                    val capStr = TextUtils.ellipsize(item.caption, textPaint, capW, TextUtils.TruncateAt.END).toString()
+                    Fonts.drawPixelText(canvas, capStr, pillL + padX, cy - (cFm.ascent + cFm.descent) * 0.5f, textPaint)
+
+                    val dotsExtra = if (item.pageCount > 1) (item.pageCount * Theme.pageDotSize + item.pageCount * Theme.dp(2f) + Theme.dp(6f)) else 0f
+                    Fonts.applyMono(textPaint, Theme.dp(13.5f), Theme.fg)
+                    val vFm = textPaint.fontMetrics
+                    val valMaxW = (pillW - capW - padX * 2f - dotsExtra - Theme.dp(6f)).coerceAtLeast(20f)
+                    textPaint.textAlign = Paint.Align.RIGHT
+                    val valX = boxRight - padX - dotsExtra
+                    canvas.drawText(TextUtils.ellipsize(item.value, textPaint, valMaxW, TextUtils.TruncateAt.END).toString(), valX, cy - (vFm.ascent + vFm.descent) * 0.5f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (item.pageCount > 1) {
+                        drawCellDotsLeftAligned(canvas, boxRight - padX - dotsExtra + Theme.dp(4f), cy - Theme.pageDotSize * 0.4f, item)
+                    }
+                }
+                return capBot
+            }
+            HomeDesign.NOTCH_DECK -> {
+                val gap = Theme.dp(6f)
+                val podW = (contentW - gap * (cellCount - 1)) / cellCount
+                val bevel = Theme.dp(7f)
+                for (i in 0 until cellCount) {
+                    val pl = margin + i * (podW + gap)
+                    val pr = pl + podW
+                    cellRectsOut?.add(RectF(pl, boxTop, pr, boxBot))
+                    drawChamferedBox(canvas, pl, boxTop, pr, boxBot, bevel, filled = false, drawPaint = drawPaint)
+                    // Top bevel accent tab
+                    canvas.drawRect(pl + bevel + Theme.dp(2f), boxTop, pr - bevel - Theme.dp(2f), boxTop + Theme.dp(3f), Theme.fillPaint)
+                    drawCellContentsCentered(canvas, pl, boxTop + Theme.dp(2f), podW, boxBot, cells[i], design, textPaint)
+                }
+                return boxBot
+            }
             else -> Unit
         }
 
@@ -632,6 +861,117 @@ object RetroHomeRenderer {
             y = cb + gap
         }
         return if (cells.isEmpty()) stackTop else y - gap
+    }
+
+    /**
+     * Vertical node spine for [HomeDesign.RAIL_LEFT]: continuous vertical line with circular
+     * markers and crisp rounded telemetry pills.
+     */
+    fun drawVerticalSpineMetrics(
+        canvas: Canvas,
+        left: Float,
+        stackW: Float,
+        stackTop: Float,
+        cells: List<HomeMetricRenderItem>,
+        textPaint: TextPaint,
+        drawPaint: Paint,
+        cellRectsOut: MutableList<RectF>?,
+    ): Float {
+        val cellH = Theme.dp(54f)
+        val gap = Theme.dp(8f)
+        val spineX = left + Theme.dp(5f)
+        val cardL = spineX + Theme.dp(9f)
+        val cardW = (left + stackW - cardL).coerceAtLeast(36f)
+        cellRectsOut?.clear()
+
+        if (cells.isNotEmpty()) {
+            val spineEnd = stackTop + cells.size * cellH + (cells.size - 1) * gap - cellH * 0.5f
+            DrawKit.drawDottedVLine(canvas, spineX, stackTop + cellH * 0.5f, spineEnd, Theme.dottedStep, Theme.dimPaint)
+        }
+
+        var y = stackTop
+        val rad = Theme.dp(7f)
+        for (i in cells.indices) {
+            val cb = y + cellH
+            val cr = left + stackW
+            val cy = (y + cb) * 0.5f
+            cellRectsOut?.add(RectF(left, y, cr, cb))
+
+            // Node circle + connector on the spine
+            canvas.drawCircle(spineX, cy, Theme.dp(3.5f), Theme.fillPaint)
+            canvas.drawRect(spineX + Theme.dp(3.5f), cy - 0.8f, cardL, cy + 0.8f, Theme.dimPaint)
+
+            drawPaint.style = Paint.Style.STROKE
+            drawPaint.strokeWidth = Theme.borderPx
+            drawPaint.color = Theme.fg
+            canvas.drawRoundRect(RectF(cardL, y, cr, cb), rad, rad, drawPaint)
+            drawPaint.style = Paint.Style.FILL
+
+            val padX = Theme.dp(7f)
+            val maxW = (cardW - padX * 2f).coerceAtLeast(16f)
+            val item = cells[i]
+            Fonts.applyPixel(textPaint, Theme.dp(7.8f), Theme.dim, 0.1f)
+            Fonts.drawPixelText(canvas, TextUtils.ellipsize(item.caption, textPaint, maxW, TextUtils.TruncateAt.END).toString(), cardL + padX, y + Theme.dp(16f), textPaint)
+
+            if (item.pageCount > 1) {
+                val dotsW = item.pageCount * Theme.pageDotSize + (item.pageCount - 1) * Theme.pageDotSize
+                drawCellDotsLeftAligned(canvas, cr - padX - dotsW, y + Theme.dp(10.5f), item)
+            }
+
+            Fonts.applyMono(textPaint, Theme.dp(13.5f), Theme.fg)
+            canvas.drawText(TextUtils.ellipsize(item.value, textPaint, maxW, TextUtils.TruncateAt.END).toString(), cardL + padX, y + Theme.dp(38f), textPaint)
+            y = cb + gap
+        }
+        return if (cells.isEmpty()) stackTop else y - gap
+    }
+
+    /**
+     * Bottom-docked telemetry band for [HomeDesign.BOTTOM_HUD]: renders inverted date header strip
+     * and the 3-column metrics strip directly at `hudTop`. Returns bottom Y of telemetry band.
+     */
+    fun drawBottomHudTelemetry(
+        canvas: Canvas,
+        margin: Float,
+        contentW: Float,
+        hudTop: Float,
+        dateStr: String,
+        weatherShort: String,
+        cells: List<HomeMetricRenderItem>,
+        textPaint: TextPaint,
+        drawPaint: Paint,
+        cellRectsOut: MutableList<RectF>?,
+    ): Float {
+        val barH = Theme.dateChipH
+        val barBot = hudTop + barH
+        val right = margin + contentW
+        canvas.drawRect(margin, hudTop, right, barBot, Theme.fillPaint)
+        val pad = Theme.dp(10f)
+        val cy = hudTop + barH * 0.5f
+
+        Fonts.applyMono(textPaint, Theme.dateChipTextPx, Theme.ink)
+        val dFm = textPaint.fontMetrics
+        canvas.drawText("HUD // $dateStr", margin + pad, cy - (dFm.ascent + dFm.descent) * 0.5f, textPaint)
+
+        if (weatherShort.isNotEmpty()) {
+            Fonts.applyPixel(textPaint, Theme.dp(9f), Theme.ink, 0.08f)
+            val wFm = textPaint.fontMetrics
+            textPaint.textAlign = Paint.Align.RIGHT
+            Fonts.drawPixelText(canvas, weatherShort, right - pad, cy - (wFm.ascent + wFm.descent) * 0.5f, textPaint)
+            textPaint.textAlign = Paint.Align.LEFT
+        }
+
+        val boxTop = barBot + Theme.dp(6f)
+        return drawHorizontalInfoStrip(
+            canvas = canvas,
+            margin = margin,
+            contentW = contentW,
+            boxTop = boxTop,
+            design = HomeDesign.BOTTOM_HUD,
+            cells = cells,
+            textPaint = textPaint,
+            drawPaint = drawPaint,
+            cellRectsOut = cellRectsOut,
+        )
     }
 
     fun drawAppsBlock(
@@ -711,10 +1051,11 @@ object RetroHomeRenderer {
             val r = i / cols
             val c = i % cols
             val colGap = when (design) {
-                HomeDesign.HANDHELD, HomeDesign.BLUEPRINT, HomeDesign.CASSETTE -> Theme.dp(8f)
-                HomeDesign.TERMINAL, HomeDesign.TELETEXT, HomeDesign.GAZETTE, HomeDesign.SPLIT_DECK -> Theme.dp(10f)
+                HomeDesign.HANDHELD, HomeDesign.BLUEPRINT, HomeDesign.CASSETTE, HomeDesign.NOTCH_DECK, HomeDesign.RETICLE -> Theme.dp(8f)
+                HomeDesign.TERMINAL, HomeDesign.TELETEXT, HomeDesign.GAZETTE, HomeDesign.SPLIT_DECK, HomeDesign.ORBITAL -> Theme.dp(10f)
                 HomeDesign.TEXT_ONLY -> if (cols == 2) Theme.dp(12f) else 0f
-                HomeDesign.DASHBOARD -> Theme.dp(4f)
+                HomeDesign.RAIL_LEFT -> if (cols == 2) Theme.dp(10f) else 0f
+                HomeDesign.DASHBOARD, HomeDesign.CAPSULE_MOD -> Theme.dp(5f)
                 else -> 0f
             }
             val cellW = (innerW - colGap * (cols - 1)) / cols
@@ -951,7 +1292,107 @@ object RetroHomeRenderer {
 
                 HomeDesign.MATRIX_TAGS -> Unit
 
-                HomeDesign.ORGANIZER, HomeDesign.CRT_BEZEL -> {
+                HomeDesign.RETICLE -> {
+                    val cardB = cellTop + rowPitch - Theme.dp(8f)
+                    val cardR = cellLeft + cellW
+                    val cx = (cellLeft + cardR) * 0.5f
+                    val cy = cellTop + (cardB - cellTop) * 0.42f
+                    // Target corner brackets + dotted crosshairs behind icon
+                    drawCornerBrackets(canvas, cellLeft, cellTop, cardR, cardB, Theme.dp(5.5f), 1.6f, drawPaint)
+                    DrawKit.drawDottedHLine(canvas, cellLeft + Theme.dp(3f), cardR - Theme.dp(3f), cy, Theme.dottedStep * 1.1f, Theme.dimPaint)
+                    DrawKit.drawDottedVLine(canvas, cx, cellTop + Theme.dp(3f), cardB - Theme.dp(16f), Theme.dottedStep * 1.1f, Theme.dimPaint)
+
+                    val iconSz = Theme.snapInt(26f)
+                    val bmp = Icons.getBitmap(app.packageName, app.label, app.iconOverrideId, iconSz)
+                    canvas.drawBitmap(bmp, (cx - iconSz * 0.5f).roundToInt().toFloat(), (cy - iconSz * 0.5f).roundToInt().toFloat(), bitmapPaint)
+
+                    Fonts.applyMono(textPaint, Theme.dp(9.5f), Theme.homeLabel)
+                    val fm = textPaint.fontMetrics
+                    val ell = TextUtils.ellipsize(app.label, textPaint, (cellW - Theme.dp(8f)).coerceAtLeast(12f), TextUtils.TruncateAt.END).toString()
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(ell, cx, cardB - Theme.dp(6f) - fm.descent, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                }
+
+                HomeDesign.ORBITAL -> {
+                    val ringR = Theme.dp(22f)
+                    val cx = cellLeft + cellW * 0.5f
+                    val ringCy = cellTop + ringR + Theme.dp(3f)
+                    drawPaint.style = Paint.Style.STROKE
+                    drawPaint.strokeWidth = Theme.borderPx
+                    drawPaint.color = Theme.fg
+                    canvas.drawCircle(cx, ringCy, ringR, drawPaint)
+                    drawPaint.style = Paint.Style.FILL
+
+                    val iconSz = Theme.snapInt(24f)
+                    val bmp = Icons.getBitmap(app.packageName, app.label, app.iconOverrideId, iconSz)
+                    canvas.drawBitmap(bmp, (cx - iconSz * 0.5f).roundToInt().toFloat(), (ringCy - iconSz * 0.5f).roundToInt().toFloat(), bitmapPaint)
+
+                    Fonts.applyMono(textPaint, Theme.dp(9.5f), Theme.homeLabel)
+                    val fm = textPaint.fontMetrics
+                    val ell = TextUtils.ellipsize(app.label, textPaint, (cellW - Theme.dp(6f)).coerceAtLeast(12f), TextUtils.TruncateAt.END).toString()
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(ell, cx, ringCy + ringR + Theme.dp(5f) - fm.ascent, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                }
+
+                HomeDesign.RAIL_LEFT -> {
+                    val rowB = cellTop + rowPitch - Theme.dp(4f)
+                    val cy = (cellTop + rowB) * 0.5f
+                    val idxTag = String.format("%02d", i + 1)
+                    Fonts.applyPixel(textPaint, Theme.dp(8.5f), Theme.dim, 0.08f)
+                    val iFm = textPaint.fontMetrics
+                    Fonts.drawPixelText(canvas, idxTag, cellLeft, cy - (iFm.ascent + iFm.descent) * 0.5f, textPaint)
+
+                    val tx = cellLeft + Theme.dp(22f)
+                    val maxW = (cellLeft + cellW - tx - Theme.dp(2f)).coerceAtLeast(20f)
+                    Fonts.applyMono(textPaint, Theme.dp(if (cols == 1) 14f else 12.5f), Theme.fg)
+                    val fm = textPaint.fontMetrics
+                    canvas.drawText(TextUtils.ellipsize(app.label, textPaint, maxW, TextUtils.TruncateAt.END).toString(), tx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint)
+                    canvas.drawRect(cellLeft, rowB - 1f, cellLeft + cellW, rowB, Theme.dimPaint)
+                }
+
+                HomeDesign.CAPSULE_MOD -> {
+                    val cardB = cellTop + rowPitch - Theme.dp(6f)
+                    val cardR = cellLeft + cellW
+                    val cx = (cellLeft + cardR) * 0.5f
+                    val rad = (cardR - cellLeft) * 0.34f
+                    drawPaint.style = Paint.Style.STROKE
+                    drawPaint.strokeWidth = 1.5f
+                    drawPaint.color = Theme.dim
+                    canvas.drawRoundRect(RectF(cellLeft, cellTop, cardR, cardB), rad, rad, drawPaint)
+                    drawPaint.style = Paint.Style.FILL
+
+                    val iconSz = Theme.snapInt(24f)
+                    val bmp = Icons.getBitmap(app.packageName, app.label, app.iconOverrideId, iconSz)
+                    canvas.drawBitmap(bmp, (cx - iconSz * 0.5f).roundToInt().toFloat(), (cellTop + Theme.dp(9f)).roundToInt().toFloat(), bitmapPaint)
+
+                    Fonts.applyMono(textPaint, Theme.dp(9f), Theme.homeLabel)
+                    val fm = textPaint.fontMetrics
+                    val ell = TextUtils.ellipsize(app.label, textPaint, (cellW - Theme.dp(8f)).coerceAtLeast(12f), TextUtils.TruncateAt.END).toString()
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(ell, cx, cardB - Theme.dp(7f) - fm.descent, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                }
+
+                HomeDesign.NOTCH_DECK -> {
+                    val cardB = cellTop + rowPitch - Theme.dp(7f)
+                    val cardR = cellLeft + cellW
+                    drawChamferedBox(canvas, cellLeft, cellTop, cardR, cardB, Theme.dp(6f), filled = false, drawPaint = drawPaint)
+                    val cx = (cellLeft + cardR) * 0.5f
+                    val iconSz = Theme.snapInt(24f)
+                    val bmp = Icons.getBitmap(app.packageName, app.label, app.iconOverrideId, iconSz)
+                    canvas.drawBitmap(bmp, (cx - iconSz * 0.5f).roundToInt().toFloat(), (cellTop + Theme.dp(9f)).roundToInt().toFloat(), bitmapPaint)
+
+                    Fonts.applyMono(textPaint, Theme.dp(9.2f), Theme.homeLabel)
+                    val fm = textPaint.fontMetrics
+                    val ell = TextUtils.ellipsize(app.label, textPaint, (cellW - Theme.dp(10f)).coerceAtLeast(12f), TextUtils.TruncateAt.END).toString()
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(ell, cx, cardB - Theme.dp(7f) - fm.descent, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                }
+
+                HomeDesign.ORGANIZER, HomeDesign.CRT_BEZEL, HomeDesign.BOTTOM_HUD -> {
                     val iconSz = Theme.homeIconSize
                     val labelMaxW = cellW - Theme.dp(6f)
                     val cx = cellLeft + cellW * 0.5f
@@ -1053,6 +1494,45 @@ object RetroHomeRenderer {
             HomeDesign.TERMINAL, HomeDesign.ORGANIZER -> {
                 DrawKit.drawCrispBorder(canvas, r.left, r.top, r.right, r.bottom, Theme.borderPx, Theme.fgStrokePaint)
             }
+            HomeDesign.RETICLE -> {
+                DrawKit.drawDottedHLine(canvas, r.left + Theme.dp(6f), r.right - Theme.dp(6f), r.top, Theme.dottedStep, Theme.dimPaint)
+                DrawKit.drawDottedHLine(canvas, r.left + Theme.dp(6f), r.right - Theme.dp(6f), r.bottom, Theme.dottedStep, Theme.dimPaint)
+                drawCornerBrackets(canvas, r.left, r.top, r.right, r.bottom, Theme.dp(7f), Theme.borderPx, drawPaint)
+            }
+            HomeDesign.ORBITAL, HomeDesign.CAPSULE_MOD -> {
+                val rad = r.height() * 0.5f
+                drawPaint.style = Paint.Style.STROKE
+                drawPaint.strokeWidth = Theme.borderPx
+                drawPaint.color = Theme.fg
+                canvas.drawRoundRect(r, rad, rad, drawPaint)
+                drawPaint.style = Paint.Style.FILL
+                if (design == HomeDesign.CAPSULE_MOD) {
+                    val dotR = (r.height() - Theme.dp(12f)) * 0.5f
+                    val dotCx = r.right - Theme.dp(6f) - dotR
+                    canvas.drawCircle(dotCx, r.centerY(), dotR, Theme.fillPaint)
+                    Fonts.applyPixel(textPaint, Theme.dp(8.5f), Theme.ink, 0.08f)
+                    val fm = textPaint.fontMetrics
+                    textPaint.textAlign = Paint.Align.CENTER
+                    Fonts.drawPixelText(canvas, ">", dotCx, r.centerY() - (fm.ascent + fm.descent) * 0.5f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                }
+            }
+            HomeDesign.BOTTOM_HUD -> {
+                DrawKit.drawCrispBorder(canvas, r.left, r.top, r.right, r.bottom, Theme.borderPx, Theme.fgStrokePaint)
+                canvas.drawRect(r.left, r.top, r.left + Theme.dp(30f), r.bottom, Theme.fillPaint)
+                Fonts.applyPixel(textPaint, Theme.dp(9f), Theme.ink, 0.08f)
+                val fm = textPaint.fontMetrics
+                textPaint.textAlign = Paint.Align.CENTER
+                Fonts.drawPixelText(canvas, "/", r.left + Theme.dp(15f), r.centerY() - (fm.ascent + fm.descent) * 0.5f, textPaint)
+                textPaint.textAlign = Paint.Align.LEFT
+            }
+            HomeDesign.RAIL_LEFT -> {
+                canvas.drawRect(r.left, r.bottom - Theme.borderPx, r.right, r.bottom, Theme.fgPaint)
+                canvas.drawCircle(r.left + Theme.dp(6f), r.centerY(), Theme.dp(3.5f), Theme.fillPaint)
+            }
+            HomeDesign.NOTCH_DECK -> {
+                drawChamferedBox(canvas, r.left, r.top, r.right, r.bottom, Theme.dp(7f), filled = false, drawPaint = drawPaint)
+            }
         }
 
         if (design == HomeDesign.TERMINAL) {
@@ -1071,6 +1551,7 @@ object RetroHomeRenderer {
         } else {
             val leftOff = when (design) {
                 HomeDesign.TELETEXT -> Theme.dp(56f)
+                HomeDesign.BOTTOM_HUD -> Theme.dp(44f)
                 HomeDesign.SPLIT_DECK -> Theme.dp(24f)
                 else -> Theme.dp(18f)
             }
@@ -1197,5 +1678,349 @@ object RetroHomeRenderer {
             y += step
         }
         drawPaint.alpha = 255
+    }
+
+    private fun drawCustomTopBar(
+        canvas: Canvas,
+        w: Float,
+        margin: Float,
+        headerTop: Float,
+        design: HomeDesign,
+        dateStr: String,
+        weatherShort: String,
+        weatherFull: String,
+        batteryTempC: Float,
+        weatherEnabled: Boolean,
+        showPhoneTemp: Boolean,
+        tempUnit: TempUnit,
+        textPaint: TextPaint,
+        drawPaint: Paint,
+        settingsRectOut: RectF?,
+        tempRectOut: RectF?,
+    ): Float {
+        val chipH = Theme.dateChipH
+        val topPx = headerTop.roundToInt().toFloat()
+        val ruleY = (headerTop + chipH).roundToInt().toFloat()
+        val cy = (topPx + ruleY) * 0.5f
+        val rightEdge = w - margin
+        val gearR = Theme.dp(7.5f)
+        val hasWeather = weatherEnabled && weatherFull.isNotEmpty()
+        val showPhone = showPhoneTemp && !batteryTempC.isNaN()
+        val pText = if (showPhone) WeatherFormat.formatShortTemp(batteryTempC, tempUnit) else ""
+
+        when (design) {
+            HomeDesign.ORBITAL -> {
+                // Centered circular-end stadium capsule uniting Date + Weather, flanked by dotted rules + right circular gear button
+                val ringGearR = Theme.dp(13f)
+                val gearCx = rightEdge - ringGearR
+                drawPaint.style = Paint.Style.STROKE
+                drawPaint.strokeWidth = Theme.borderPx
+                drawPaint.color = Theme.fg
+                canvas.drawCircle(gearCx, cy, ringGearR, drawPaint)
+                drawPaint.style = Paint.Style.FILL
+                Fonts.drawSettingsGear(canvas, gearCx, cy, Theme.dp(6.5f), drawPaint)
+                settingsRectOut?.set(gearCx - Theme.dp(18f), topPx - Theme.dp(8f), w, ruleY + Theme.dp(8f))
+
+                val pillText = buildString {
+                    append(dateStr.uppercase())
+                    if (hasWeather) append("  ·  ").append(weatherShort)
+                    if (pText.isNotEmpty()) append("  ").append(pText)
+                }
+                Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.ink)
+                val maxPillW = (w - margin * 2f - ringGearR * 2f - Theme.dp(20f)).coerceAtLeast(80f)
+                val ell = TextUtils.ellipsize(pillText, textPaint, maxPillW - Theme.dp(24f), TextUtils.TruncateAt.END).toString()
+                val pillW = (textPaint.measureText(ell) + Theme.dp(26f)).coerceAtMost(maxPillW)
+                val centerAreaR = gearCx - ringGearR - Theme.dp(8f)
+                val pillCx = ((margin + centerAreaR) * 0.5f).coerceAtLeast(margin + pillW * 0.5f)
+                val pillRect = RectF(pillCx - pillW * 0.5f, topPx, pillCx + pillW * 0.5f, ruleY)
+                val rad = pillRect.height() * 0.5f
+                canvas.drawRoundRect(pillRect, rad, rad, Theme.fillPaint)
+                if (hasWeather) tempRectOut?.set(pillRect) else tempRectOut?.setEmpty()
+
+                val fm = textPaint.fontMetrics
+                textPaint.textAlign = Paint.Align.CENTER
+                canvas.drawText(ell, pillRect.centerX(), cy - (fm.ascent + fm.descent) * 0.5f, textPaint)
+                textPaint.textAlign = Paint.Align.LEFT
+
+                if (pillRect.left > margin + Theme.dp(6f)) {
+                    DrawKit.drawDottedHLine(canvas, margin, pillRect.left - Theme.dp(4f), cy, Theme.dottedStep, Theme.dimPaint)
+                }
+                if (centerAreaR > pillRect.right + Theme.dp(6f)) {
+                    DrawKit.drawDottedHLine(canvas, pillRect.right + Theme.dp(4f), centerAreaR, cy, Theme.dottedStep, Theme.dimPaint)
+                }
+                return ruleY
+            }
+
+            HomeDesign.CAPSULE_MOD -> {
+                // Split Double-Pill Header: Left solid pill date + Right outlined temp capsule + Circular outlined gear
+                val gearCircleR = Theme.dp(13f)
+                val gearCx = rightEdge - gearCircleR
+                drawPaint.style = Paint.Style.STROKE
+                drawPaint.strokeWidth = Theme.borderPx
+                drawPaint.color = Theme.fg
+                canvas.drawCircle(gearCx, cy, gearCircleR, drawPaint)
+                drawPaint.style = Paint.Style.FILL
+                Fonts.drawSettingsGear(canvas, gearCx, cy, Theme.dp(6.5f), drawPaint)
+                settingsRectOut?.set(gearCx - Theme.dp(18f), topPx - Theme.dp(8f), w, ruleY + Theme.dp(8f))
+
+                Fonts.applyMono(textPaint, Theme.dateChipTextPx, Theme.ink)
+                val datePad = Theme.dp(13f)
+                val dateW = (textPaint.measureText(dateStr) + datePad * 2f).roundToInt().toFloat()
+                val dateRect = RectF(margin, topPx, margin + dateW, ruleY)
+                val dateRad = dateRect.height() * 0.5f
+                canvas.drawRoundRect(dateRect, dateRad, dateRad, Theme.fillPaint)
+                val dFm = textPaint.fontMetrics
+                canvas.drawText(dateStr, dateRect.left + datePad, cy - (dFm.ascent + dFm.descent) * 0.5f, textPaint)
+
+                val metaLabel = buildString {
+                    if (hasWeather) append(weatherShort)
+                    if (pText.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(pText)
+                    }
+                }
+                val rightBound = gearCx - gearCircleR - Theme.dp(8f)
+                if (metaLabel.isNotEmpty() && rightBound > dateRect.right + Theme.dp(44f)) {
+                    Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.fg)
+                    val metaPad = Theme.dp(11f)
+                    val metaW = (textPaint.measureText(metaLabel) + metaPad * 2f).coerceAtMost(rightBound - dateRect.right - Theme.dp(6f))
+                    val metaRect = RectF(rightBound - metaW, topPx, rightBound, ruleY)
+                    drawPaint.style = Paint.Style.STROKE
+                    drawPaint.strokeWidth = Theme.borderPx
+                    drawPaint.color = Theme.fg
+                    canvas.drawRoundRect(metaRect, dateRad, dateRad, drawPaint)
+                    drawPaint.style = Paint.Style.FILL
+                    val mFm = textPaint.fontMetrics
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(TextUtils.ellipsize(metaLabel, textPaint, metaW - metaPad, TextUtils.TruncateAt.END).toString(), metaRect.centerX(), cy - (mFm.ascent + mFm.descent) * 0.5f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (hasWeather) tempRectOut?.set(metaRect) else tempRectOut?.setEmpty()
+                } else {
+                    tempRectOut?.setEmpty()
+                }
+                DrawKit.drawDottedHLine(canvas, margin, rightEdge, ruleY + Theme.dp(4f), Theme.dottedStep * 1.4f, Theme.dimPaint)
+                return ruleY + Theme.dp(4f)
+            }
+
+            HomeDesign.RETICLE -> {
+                // Split corner-bracketed reticle top bar with crosshair target gear ring
+                val gearRingR = Theme.dp(12f)
+                val gearCx = rightEdge - gearRingR
+                drawReticleTarget(canvas, gearCx, cy, gearRingR * 0.9f, drawPaint)
+                Fonts.drawSettingsGear(canvas, gearCx, cy, Theme.dp(6f), drawPaint)
+                settingsRectOut?.set(gearCx - Theme.dp(18f), topPx - Theme.dp(8f), w, ruleY + Theme.dp(8f))
+
+                Fonts.applyMono(textPaint, Theme.dateChipTextPx, Theme.fg)
+                val dPad = Theme.dp(12f)
+                val dStr = dateStr.uppercase()
+                val dW = textPaint.measureText(dStr) + dPad * 2f
+                val dRect = RectF(margin, topPx, margin + dW, ruleY)
+                drawCornerBrackets(canvas, dRect.left, dRect.top, dRect.right, dRect.bottom, Theme.dp(6f), Theme.borderPx, drawPaint)
+                val dFm = textPaint.fontMetrics
+                canvas.drawText(dStr, dRect.left + dPad, cy - (dFm.ascent + dFm.descent) * 0.5f, textPaint)
+
+                val metaStr = buildString {
+                    if (hasWeather) append(weatherShort)
+                    if (pText.isNotEmpty()) {
+                        if (isNotEmpty()) append(" / ")
+                        append(pText)
+                    }
+                }
+                val rightBound = gearCx - gearRingR - Theme.dp(10f)
+                if (metaStr.isNotEmpty() && rightBound > dRect.right + Theme.dp(36f)) {
+                    Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.fg)
+                    val mFm = textPaint.fontMetrics
+                    val mBase = cy - (mFm.ascent + mFm.descent) * 0.5f
+                    val mW = textPaint.measureText(metaStr)
+                    textPaint.textAlign = Paint.Align.RIGHT
+                    canvas.drawText(metaStr, rightBound, mBase, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (hasWeather) tempRectOut?.set(rightBound - mW - Theme.dp(6f), topPx, rightBound + Theme.dp(4f), ruleY) else tempRectOut?.setEmpty()
+                } else {
+                    tempRectOut?.setEmpty()
+                }
+                DrawKit.drawDottedHLine(canvas, margin, rightEdge, ruleY + Theme.dp(2f), Theme.dottedStep, Theme.fgPaint)
+                return ruleY + Theme.dp(2f)
+            }
+
+            HomeDesign.NOTCH_DECK -> {
+                // Full-width 45-degree chamfered wing top bar
+                val bevel = Theme.dp(7f)
+                drawChamferedBox(canvas, margin, topPx, rightEdge, ruleY, bevel, filled = false, drawPaint = drawPaint)
+                val gearCx = rightEdge - bevel - Theme.dp(10f)
+                drawPaint.style = Paint.Style.FILL
+                drawPaint.color = Theme.fg
+                Fonts.drawSettingsGear(canvas, gearCx, cy, gearR, drawPaint)
+                settingsRectOut?.set(gearCx - Theme.dp(18f), topPx - Theme.dp(8f), w, ruleY + Theme.dp(8f))
+
+                val dLabel = "SYS // ${dateStr.uppercase()}"
+                Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.ink)
+                val dPad = Theme.dp(11f)
+                val tabW = (textPaint.measureText(dLabel) + dPad * 2f + bevel * 0.6f).coerceAtMost((rightEdge - margin) * 0.58f)
+                drawChamferedBox(canvas, margin, topPx, margin + tabW, ruleY, bevel, filled = true, drawPaint = drawPaint)
+                val dFm = textPaint.fontMetrics
+                canvas.drawText(TextUtils.ellipsize(dLabel, textPaint, tabW - dPad * 1.4f, TextUtils.TruncateAt.END).toString(), margin + bevel + Theme.dp(4f), cy - (dFm.ascent + dFm.descent) * 0.5f, textPaint)
+
+                val metaStr = buildString {
+                    if (hasWeather) append(weatherShort)
+                    if (pText.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(pText)
+                    }
+                }
+                val rightBound = gearCx - gearR - Theme.dp(10f)
+                if (metaStr.isNotEmpty() && rightBound > margin + tabW + Theme.dp(32f)) {
+                    Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.fg)
+                    val mFm = textPaint.fontMetrics
+                    val mW = textPaint.measureText(metaStr)
+                    textPaint.textAlign = Paint.Align.RIGHT
+                    canvas.drawText(metaStr, rightBound, cy - (mFm.ascent + mFm.descent) * 0.5f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (hasWeather) tempRectOut?.set(rightBound - mW - Theme.dp(6f), topPx, rightBound + Theme.dp(4f), ruleY) else tempRectOut?.setEmpty()
+                } else {
+                    tempRectOut?.setEmpty()
+                }
+                return ruleY
+            }
+
+            HomeDesign.BOTTOM_HUD -> {
+                // Ultra-clean minimal upper strip while full Date + Metrics dock at the BOTTOM!
+                val gearCx = rightEdge - gearR - Theme.dp(2f)
+                drawPaint.style = Paint.Style.FILL
+                drawPaint.color = Theme.fg
+                Fonts.drawSettingsGear(canvas, gearCx, cy, gearR, drawPaint)
+                settingsRectOut?.set(gearCx - Theme.dp(20f), topPx - Theme.dp(8f), w, ruleY + Theme.dp(8f))
+
+                Fonts.applyPixel(textPaint, Theme.dp(8.5f), Theme.dim, 0.14f)
+                val tagFm = textPaint.fontMetrics
+                Fonts.drawPixelText(canvas, "LAUNCH // DECK", margin, cy - (tagFm.ascent + tagFm.descent) * 0.5f, textPaint)
+
+                val metaStr = if (hasWeather) weatherFull else if (pText.isNotEmpty()) pText else ""
+                val rightBound = gearCx - gearR - Theme.dp(10f)
+                if (metaStr.isNotEmpty() && rightBound > margin + Theme.dp(95f)) {
+                    Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.fg)
+                    val mFm = textPaint.fontMetrics
+                    val ell = TextUtils.ellipsize(metaStr, textPaint, rightBound - margin - Theme.dp(95f), TextUtils.TruncateAt.END).toString()
+                    val mW = textPaint.measureText(ell)
+                    textPaint.textAlign = Paint.Align.RIGHT
+                    canvas.drawText(ell, rightBound, cy - (mFm.ascent + mFm.descent) * 0.5f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (hasWeather) tempRectOut?.set(rightBound - mW - Theme.dp(6f), topPx, rightBound + Theme.dp(4f), ruleY) else tempRectOut?.setEmpty()
+                } else {
+                    tempRectOut?.setEmpty()
+                }
+                DrawKit.drawDottedHLine(canvas, margin, rightEdge, ruleY, Theme.dottedStep, Theme.dimPaint)
+                return ruleY
+            }
+
+            HomeDesign.RAIL_LEFT -> {
+                // Compact left-spine banner matching 28% vertical spine column + thin hairline rule
+                val spineW = ((rightEdge - margin) * 0.30f).roundToInt().toFloat()
+                canvas.drawRect(margin, topPx, margin + spineW, ruleY, Theme.fillPaint)
+                Fonts.applyPixel(textPaint, Theme.dp(8.5f), Theme.ink, 0.08f)
+                val dFm = textPaint.fontMetrics
+                val cap = TextUtils.ellipsize(dateStr.uppercase(), textPaint, spineW - Theme.dp(10f), TextUtils.TruncateAt.END).toString()
+                textPaint.textAlign = Paint.Align.CENTER
+                Fonts.drawPixelText(canvas, cap, margin + spineW * 0.5f, cy - (dFm.ascent + dFm.descent) * 0.5f, textPaint)
+                textPaint.textAlign = Paint.Align.LEFT
+
+                val gearCx = rightEdge - gearR - Theme.dp(2f)
+                drawPaint.style = Paint.Style.FILL
+                drawPaint.color = Theme.fg
+                Fonts.drawSettingsGear(canvas, gearCx, cy, gearR, drawPaint)
+                settingsRectOut?.set(gearCx - Theme.dp(20f), topPx - Theme.dp(8f), w, ruleY + Theme.dp(8f))
+
+                val metaStr = buildString {
+                    if (hasWeather) append(weatherShort)
+                    if (pText.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(pText)
+                    }
+                }
+                val rightBound = gearCx - gearR - Theme.dp(10f)
+                if (metaStr.isNotEmpty() && rightBound > margin + spineW + Theme.dp(24f)) {
+                    Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.fg)
+                    val mFm = textPaint.fontMetrics
+                    val ell = TextUtils.ellipsize(metaStr, textPaint, rightBound - (margin + spineW + Theme.dp(8f)), TextUtils.TruncateAt.END).toString()
+                    val mW = textPaint.measureText(ell)
+                    textPaint.textAlign = Paint.Align.RIGHT
+                    canvas.drawText(ell, rightBound, cy - (mFm.ascent + mFm.descent) * 0.5f, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    if (hasWeather) tempRectOut?.set(rightBound - mW - Theme.dp(6f), topPx, rightBound + Theme.dp(4f), ruleY) else tempRectOut?.setEmpty()
+                } else {
+                    tempRectOut?.setEmpty()
+                }
+                canvas.drawRect(margin + spineW, ruleY - 1.5f, rightEdge, ruleY, Theme.dimPaint)
+                return ruleY
+            }
+
+            else -> return ruleY
+        }
+    }
+
+    private fun drawCornerBrackets(
+        canvas: Canvas,
+        l: Float,
+        t: Float,
+        r: Float,
+        b: Float,
+        arm: Float,
+        thick: Float,
+        drawPaint: Paint,
+    ) {
+        drawPaint.style = Paint.Style.FILL
+        drawPaint.color = Theme.fg
+        canvas.drawRect(l, t, l + arm, t + thick, drawPaint)
+        canvas.drawRect(l, t, l + thick, t + arm, drawPaint)
+        canvas.drawRect(r - arm, t, r, t + thick, drawPaint)
+        canvas.drawRect(r - thick, t, r, t + arm, drawPaint)
+        canvas.drawRect(l, b - thick, l + arm, b, drawPaint)
+        canvas.drawRect(l, b - arm, l + thick, b, drawPaint)
+        canvas.drawRect(r - arm, b - thick, r, b, drawPaint)
+        canvas.drawRect(r - thick, b - arm, r, b, drawPaint)
+    }
+
+    private fun drawReticleTarget(canvas: Canvas, cx: Float, cy: Float, r: Float, drawPaint: Paint) {
+        drawPaint.style = Paint.Style.STROKE
+        drawPaint.strokeWidth = 1.5f
+        drawPaint.color = Theme.fg
+        canvas.drawCircle(cx, cy, r, drawPaint)
+        drawPaint.style = Paint.Style.FILL
+        canvas.drawCircle(cx, cy, (r * 0.28f).coerceAtLeast(1.5f), drawPaint)
+    }
+
+    private fun drawChamferedBox(
+        canvas: Canvas,
+        l: Float,
+        t: Float,
+        r: Float,
+        b: Float,
+        bevel: Float,
+        filled: Boolean,
+        drawPaint: Paint,
+    ) {
+        val c = min(bevel, min((r - l) * 0.4f, (b - t) * 0.4f)).coerceAtLeast(2f)
+        val path = Path().apply {
+            moveTo(l + c, t)
+            lineTo(r - c, t)
+            lineTo(r, t + c)
+            lineTo(r, b - c)
+            lineTo(r - c, b)
+            lineTo(l + c, b)
+            lineTo(l, b - c)
+            lineTo(l, t + c)
+            close()
+        }
+        if (filled) {
+            drawPaint.style = Paint.Style.FILL
+            drawPaint.color = Theme.fg
+            canvas.drawPath(path, drawPaint)
+        } else {
+            drawPaint.style = Paint.Style.STROKE
+            drawPaint.strokeWidth = Theme.borderPx
+            drawPaint.color = Theme.fg
+            canvas.drawPath(path, drawPaint)
+            drawPaint.style = Paint.Style.FILL
+        }
     }
 }

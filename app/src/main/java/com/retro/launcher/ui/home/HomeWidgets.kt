@@ -121,6 +121,27 @@ object HomeLayoutMath {
         }
     }
 
+    /**
+     * Pure placement solver for Bottom HUD (flipped layout where date header + info cells dock
+     * cleanly at the bottom above the search bar, leaving the upper zone open for apps/widgets).
+     * Returns [appsTop, emptyTop, emptyBot, hudTop].
+     */
+    fun bottomHudLayout(
+        upperTop: Float,
+        zoneBot: Float,
+        hudHeight: Float,
+        appsHeight: Float,
+        alignBottom: Boolean,
+        gap: Float,
+    ): FloatArray {
+        val clampedBot = max(upperTop, zoneBot)
+        val hudTop = (clampedBot - hudHeight).coerceAtLeast(upperTop)
+        val upperBot = (hudTop - gap).coerceAtLeast(upperTop)
+        val appsTop = appsTop(upperTop, upperBot, appsHeight, alignBottom)
+        val (emptyTop, emptyBot) = emptyZone(upperTop, upperBot, appsHeight, alignBottom, gap)
+        return floatArrayOf(appsTop, emptyTop, emptyBot, hudTop)
+    }
+
     fun emptyZone(
         zoneTop: Float,
         zoneBot: Float,

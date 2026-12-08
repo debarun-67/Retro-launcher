@@ -30,6 +30,7 @@ data class ThemeSpec(
     val pagerBtnDimText: Int,
     val pagerLeaveText: Int,
     val homeDesign: HomeDesign = HomeDesign.ORGANIZER,
+    val pairedBackdropId: String? = null,
 )
 
 /** Pure Kotlin color math (unit-testable without Android framework stubs). */
@@ -94,6 +95,7 @@ object ThemeCatalog {
         lcdDot: Int = fillDot,
         lcdInk: Int = ink,
         homeDesign: HomeDesign = HomeDesign.ORGANIZER,
+        pairedBackdropId: String? = null,
     ) = ThemeSpec(
         id = id,
         label = label,
@@ -115,6 +117,40 @@ object ThemeCatalog {
         pagerBtnDimText = 0xFF666761.toInt(),
         pagerLeaveText = 0xFF7A7B74.toInt(),
         homeDesign = homeDesign,
+        pairedBackdropId = pairedBackdropId,
+    )
+
+    private fun oledSpec(
+        id: String,
+        label: String,
+        note: String,
+        fg: Int,
+        dim: Int,
+        homeDesign: HomeDesign,
+        pairedBackdropId: String,
+        bg: Int = 0xFF000000.toInt(),
+    ) = ThemeSpec(
+        id = id,
+        label = label,
+        note = note,
+        bg = bg,
+        fg = fg,
+        dim = dim,
+        fillDot = dim,
+        ink = 0xFF000000.toInt(),
+        homeLabel = fg,
+        pagerBg = bg,
+        pagerFrame = 0xFF141414.toInt(),
+        pagerFrameBorder = dim,
+        lcd = fg,
+        lcdDot = dim,
+        lcdInk = 0xFF000000.toInt(),
+        pagerBtn = 0xFF1F1F1F.toInt(),
+        pagerBtnShadow = 0xFF000000.toInt(),
+        pagerBtnDimText = dim,
+        pagerLeaveText = dim,
+        homeDesign = homeDesign,
+        pairedBackdropId = pairedBackdropId,
     )
 
     val ALL: List<ThemeSpec> = listOf(
@@ -155,6 +191,14 @@ object ThemeCatalog {
             pagerLeaveText = 0xFF7A7B74.toInt(),
             homeDesign = HomeDesign.GAZETTE,
         ),
+        oledSpec("onyx_spectrum", "Stealth LED", "Pure OLED black · Spectrum LED wall", 0xFFC8CAC0.toInt(), 0xFF7A7D74.toInt(), HomeDesign.TEXT_ONLY, "spectrum"),
+        oledSpec("amoled_phosphor", "Matrix OLED", "Pure black · Green bitfield", 0xFF68E88A.toInt(), 0xFF348A4C.toInt(), HomeDesign.TEXT_ONLY, "matrix"),
+        oledSpec("amoled_amber", "Amber Synth", "Pure black · Warm amber wave", 0xFFFFB24A.toInt(), 0xFF9E6822.toInt(), HomeDesign.MATRIX_TAGS, "waves"),
+        oledSpec("amoled_ruby", "Crimson Dark", "Pure black · Red equalizer", 0xFFFF5C6A.toInt(), 0xFF8E2B35.toInt(), HomeDesign.TYPEWRITER, "equaliser"),
+        oledSpec("amoled_ice", "Cyber Ice", "Pure black · Cyan retro grid", 0xFF82E9FF.toInt(), 0xFF3B7F8F.toInt(), HomeDesign.TERMINAL, "grid"),
+        oledSpec("stealth_gold", "Gold Dust", "Charcoal OLED · Warm brass", 0xFFE6CA7E.toInt(), 0xFF877647.toInt(), HomeDesign.GAZETTE, "stars", bg = 0xFF0A0A09.toInt()),
+        oledSpec("void_lavender", "Lavender Void", "Pure black · Pastel lilac tiles", 0xFFD4C6FF.toInt(), 0xFF74689E.toInt(), HomeDesign.POCKET_WATCH, "blocks"),
+        oledSpec("mono_wire", "Graphite Wire", "Matte obsidian · Architectural grid", 0xFFDCDFE3.toInt(), 0xFF7A7E86.toInt(), HomeDesign.SPLIT_DECK, "terminal_grid", bg = 0xFF101113.toInt()),
     )
 
     fun resolveHomeDesign(themeId: String, overrideKey: String?): HomeDesign =

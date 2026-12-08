@@ -80,7 +80,13 @@ enum class HomeDesign(
     POCKET_WATCH("compact_strip", "Compact", "Centered capsule header & tight 5-col icon dock", true),
     TYPEWRITER("index_card", "Index Card", "No icons — ruled card lines with [F1] shortcut tabs", false),
     DASHBOARD("dashboard", "Dashboard", "Hero metric split box & 4-col calculator keypad", true),
-    CASSETTE("cassette", "Cassette", "Dual-spool tape chassis & 2-col stereo cards", true);
+    CASSETTE("cassette", "Cassette", "Dual-spool tape chassis & 2-col stereo cards", true),
+    RETICLE("reticle", "Reticle Grid", "Dotted crosshairs, corner-bracket bar & 3-col target grid", true),
+    ORBITAL("orbital", "Orbital Rings", "Centered pill bar, circular dial gauges & round medallions", true),
+    BOTTOM_HUD("bottom_hud", "Flipped Dock", "Clean top open deck & bottom-docked telemetry HUD", true),
+    RAIL_LEFT("side_spine", "Side Spine", "No icons — left vertical node spine & numbered index", false),
+    CAPSULE_MOD("capsule", "Capsule Pills", "Split capsule top bar, circle + pill telemetry & 4-col bubbles", true),
+    NOTCH_DECK("chamfer", "Chamfer Deck", "45° beveled avionics wing header & chamfered pods", true);
 
     companion object {
         fun fromKey(k: String?): HomeDesign? = entries.firstOrNull { it.key == k }
@@ -517,6 +523,28 @@ class Prefs(context: Context) {
     var hiddenFolders: Set<String>
         get() = sp.getStringSet("lib_hidden_folders", emptySet())?.toSet() ?: emptySet()
         set(set) = sp.edit().putStringSet("lib_hidden_folders", set.toSet()).apply()
+
+    var drawPadEnabled: Boolean
+        get() = sp.getBoolean("draw_pad_enabled", true)
+        set(v) = sp.edit().putBoolean("draw_pad_enabled", v).apply()
+
+    var drawPadHintShown: Boolean
+        get() = sp.getBoolean("draw_pad_hint", true)
+        set(v) = sp.edit().putBoolean("draw_pad_hint", v).apply()
+
+    var drawShortcutsInit: Boolean
+        get() = sp.getBoolean("draw_shortcuts_init", false)
+        set(v) = sp.edit().putBoolean("draw_shortcuts_init", v).apply()
+
+    /** Letter ("P", "W", "C", "I", ...) -> AppEntry.key ("pkg/cls") or "ACTION_DIAL". */
+    var drawShortcuts: Map<String, String>
+        get() = readStringMap("draw_shortcuts_map")
+        set(map) = writeStringMap("draw_shortcuts_map", map)
+
+    /** Optional user-recorded custom polyline templates: letter -> encoded stroke string. */
+    var customDrawTemplates: Map<String, String>
+        get() = readStringMap("draw_custom_templates")
+        set(map) = writeStringMap("draw_custom_templates", map)
 
     private fun readStringMap(key: String): Map<String, String> {
         val raw = sp.getString(key, null) ?: return emptyMap()

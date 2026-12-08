@@ -1,6 +1,7 @@
 package com.retro.launcher
 
 import com.retro.launcher.core.ColorMath
+import com.retro.launcher.core.DrawGestureRecognizer
 import com.retro.launcher.core.HomeDesign
 import com.retro.launcher.core.HomeStyles
 import com.retro.launcher.core.IconStyle
@@ -15,6 +16,7 @@ import com.retro.launcher.core.WidgetPlacement
 import com.retro.launcher.core.WidgetSize
 import com.retro.launcher.data.AppFolders
 import com.retro.launcher.data.BatteryHistoryMath
+import com.retro.launcher.data.DrawActionCatalog
 import com.retro.launcher.data.FileSearchFormat
 import com.retro.launcher.data.HealthData
 import com.retro.launcher.data.HomeTabFilter
@@ -146,13 +148,25 @@ class CoreLogicTest {
         assertEquals(HomeDesign.CASSETTE, ThemeCatalog.resolveHomeDesign("sepia", "auto"))
         assertEquals(HomeDesign.POCKET_WATCH, ThemeCatalog.resolveHomeDesign("pocket", "auto"))
         assertEquals(HomeDesign.GAZETTE, ThemeCatalog.resolveHomeDesign("classic", HomeDesign.GAZETTE.key))
-        assertEquals(14, HomeDesign.entries.size)
+        assertEquals(20, HomeDesign.entries.size)
         assertFalse(HomeDesign.TEXT_ONLY.showsIcons)
         assertFalse(HomeDesign.TELETEXT.showsIcons)
         assertFalse(HomeDesign.MATRIX_TAGS.showsIcons)
         assertFalse(HomeDesign.TYPEWRITER.showsIcons)
+        assertFalse(HomeDesign.RAIL_LEFT.showsIcons)
         assertTrue(HomeDesign.DASHBOARD.showsIcons)
         assertTrue(HomeDesign.CASSETTE.showsIcons)
+        assertTrue(HomeDesign.RETICLE.showsIcons)
+        assertTrue(HomeDesign.ORBITAL.showsIcons)
+        assertTrue(HomeDesign.BOTTOM_HUD.showsIcons)
+        assertTrue(HomeDesign.CAPSULE_MOD.showsIcons)
+        assertTrue(HomeDesign.NOTCH_DECK.showsIcons)
+        assertEquals(HomeDesign.ORBITAL, ThemeCatalog.resolveHomeDesign("classic", HomeDesign.ORBITAL.key))
+        assertTrue(HomeStyles.ALL.size >= 25)
+        assertEquals(24, ThemeCatalog.ALL.size)
+        val onyx = ThemeCatalog.ALL.first { it.id == "onyx_spectrum" }
+        assertEquals("spectrum", onyx.pairedBackdropId)
+        assertEquals(HomeDesign.TEXT_ONLY, onyx.homeDesign)
         assertEquals(10, IconStyle.entries.size)
     }
 
@@ -230,6 +244,19 @@ class CoreLogicTest {
         val (eTop2, eBot2) = HomeLayoutMath.emptyZone(zoneTop = 100f, zoneBot = 600f, appsHeight = 200f, alignBottom = true, gap = 10f)
         assertEquals(100f, eTop2, 0.01f)
         assertEquals(390f, eBot2, 0.01f)
+
+        // Bottom HUD solver docks telemetry at bottom and places TOP/BOTTOM apps cleanly above it
+        val hudTopMode = HomeLayoutMath.bottomHudLayout(upperTop = 100f, zoneBot = 700f, hudHeight = 110f, appsHeight = 160f, alignBottom = false, gap = 10f)
+        assertEquals(100f, hudTopMode[0], 0.01f) // appsTop
+        assertEquals(270f, hudTopMode[1], 0.01f) // emptyTop
+        assertEquals(580f, hudTopMode[2], 0.01f) // emptyBot
+        assertEquals(590f, hudTopMode[3], 0.01f) // hudTop
+
+        val hudBotMode = HomeLayoutMath.bottomHudLayout(upperTop = 100f, zoneBot = 700f, hudHeight = 110f, appsHeight = 160f, alignBottom = true, gap = 10f)
+        assertEquals(420f, hudBotMode[0], 0.01f) // appsTop docked just above HUD gap
+        assertEquals(100f, hudBotMode[1], 0.01f) // emptyTop open at very top
+        assertEquals(410f, hudBotMode[2], 0.01f) // emptyBot
+        assertEquals(590f, hudBotMode[3], 0.01f) // hudTop
 
         val placed = HomeLayoutMath.resolvePlacements(
             widgets = listOf(
@@ -461,5 +488,91 @@ class CoreLogicTest {
         assertEquals(400f, splitBot[1], 0.01f)
         assertEquals(100f, splitBot[2], 0.01f)
         assertEquals(390f, splitBot[3], 0.01f)
+    }
+
+    @Test
+    fun drawGestureRecognizer_matchesPWCIAndGuardsSwipes() {
+        fun pts(vararg xy: Float): List<DrawGestureRecognizer.StrokePt> {
+            val out = ArrayList<DrawGestureRecognizer.StrokePt>(xy.size / 2)
+            var i = 0
+            while (i + 1 < xy.size) {
+                out.add(DrawGestureRecognizer.StrokePt(xy[i], xy[i + 1]))
+                i += 2
+            }
+            return out
+        }
+
+        val active = setOf("P", "W", "C", "I")
+
+        // 1-stroke P (down stem + retrace up + upper loop)
+        val p1 = pts(200f, 300f, 200f, 600f, 200f, 300f, 340f, 310f, 370f, 370f, 320f, 430f, 200f, 435f)
+        assertEquals("P", DrawGestureRecognizer.recognize(listOf(p1), active)?.letter)
+
+        // 2-stroke P (stem down + separate top loop)
+        val pStem = pts(200f, 300f, 200f, 600f)
+        assertTrue(DrawGestureRecognizer.mightBeStemPrefix(pStem))
+        val pLoop = pts(200f, 300f, 350f, 320f, 360f, 400f, 200f, 435f)
+        assertEquals("P", DrawGestureRecognizer.recognize(listOf(pStem, pLoop), active)?.letter)
+
+        // W gesture
+        val wStroke = pts(100f, 300f, 170f, 560f, 250f, 380f, 330f, 560f, 400f, 300f)
+        assertEquals("W", DrawGestureRecognizer.recognize(listOf(wStroke), active)?.letter)
+
+        // C gesture
+        val cStroke = pts(360f, 320f, 260f, 280f, 160f, 350f, 140f, 450f, 170f, 560f, 270f, 600f, 360f, 565f)
+        assertEquals("C", DrawGestureRecognizer.recognize(listOf(cStroke), active)?.letter)
+
+        // I downward vertical stem
+        val iStroke = pts(300f, 300f, 302f, 440f, 299f, 580f)
+        assertEquals("I", DrawGestureRecognizer.recognize(listOf(iStroke), active)?.letter)
+
+        // Upward straight Drawer swipe detection & horizontal page swipe detection
+        val upSwipe = pts(300f, 650f, 305f, 520f, 302f, 380f)
+        assertTrue(DrawGestureRecognizer.isUpwardDrawerSwipe(upSwipe, minRisePx = 100f))
+        assertFalse(DrawGestureRecognizer.isUpwardDrawerSwipe(iStroke, minRisePx = 100f))
+
+        val leftSwipe = pts(600f, 500f, 400f, 505f, 200f, 498f)
+        assertEquals(1, DrawGestureRecognizer.isHorizontalPageSwipe(leftSwipe, minSpanPx = 120f))
+
+        // Straight & bowed diagonal slashes (with entry hook) or horizontal dashes must NOT falsely match 'W'
+        val slash = pts(180f, 460f, 280f, 395f, 380f, 330f, 480f, 265f)
+        assertEquals(null, DrawGestureRecognizer.recognize(listOf(slash), active))
+        val bowedHookSlash = pts(175f, 468f, 195f, 465f, 260f, 415f, 360f, 345f, 480f, 260f)
+        assertEquals(null, DrawGestureRecognizer.recognize(listOf(bowedHookSlash), active))
+        val dash = pts(180f, 400f, 320f, 402f, 460f, 399f)
+        assertEquals(null, DrawGestureRecognizer.recognize(listOf(dash), active))
+
+        // Encode/Decode custom gesture round-trip
+        val encoded = DrawGestureRecognizer.encodeStrokes(listOf(wStroke))
+        val customMatch = DrawGestureRecognizer.recognize(listOf(wStroke), active, mapOf("X" to encoded))
+        assertEquals("X", customMatch?.letter)
+
+        // Extended dotted lowercase 'i' (stem + dot tap) and 3-stroke serif 'I'
+        val iStem = pts(300f, 340f, 300f, 560f)
+        val iDot = pts(300f, 290f, 302f, 292f)
+        assertEquals("I", DrawGestureRecognizer.recognize(listOf(iStem, iDot), active)?.letter)
+
+        val serifTop = pts(220f, 300f, 380f, 300f)
+        val serifMid = pts(300f, 300f, 300f, 560f)
+        val serifBot = pts(220f, 560f, 380f, 560f)
+        assertTrue(DrawGestureRecognizer.shouldWaitForExtendedStroke(listOf(serifTop), active, emptyMap()))
+        assertTrue(DrawGestureRecognizer.shouldWaitForExtendedStroke(listOf(serifTop, serifMid), active, emptyMap()))
+        assertEquals("I", DrawGestureRecognizer.recognize(listOf(serifTop, serifMid, serifBot), active)?.letter)
+
+        // Multi-instance custom variations per key (both instance 1 and instance 2 recognize cleanly)
+        val zig = pts(100f, 300f, 300f, 300f, 150f, 500f, 350f, 500f)
+        val triangle = pts(250f, 250f, 150f, 450f, 350f, 450f, 250f, 250f)
+        var multi = DrawGestureRecognizer.appendCustomInstance(null, DrawGestureRecognizer.encodeStrokes(listOf(zig)))
+        multi = DrawGestureRecognizer.appendCustomInstance(multi, DrawGestureRecognizer.encodeStrokes(listOf(triangle)))
+        assertEquals(2, DrawGestureRecognizer.decodeInstanceList(multi).size)
+        val customMap = mapOf("BOLT" to multi)
+        assertEquals("BOLT", DrawGestureRecognizer.recognize(listOf(zig), active + "BOLT", customMap)?.letter)
+        assertEquals("BOLT", DrawGestureRecognizer.recognize(listOf(triangle), active + "BOLT", customMap)?.letter)
+
+        // Custom Actions catalog and Speed Dial / URL codecs
+        assertTrue(DrawActionCatalog.PRESETS.size >= 8)
+        assertEquals("Dial +919876543210", DrawActionCatalog.displayLabel(DrawActionCatalog.makeSpeedDial("+91 987-654-3210")))
+        assertEquals("Web: retro.dev", DrawActionCatalog.displayLabel(DrawActionCatalog.makeUrl("retro.dev/app")))
+        assertEquals("Toggle Flashlight", DrawActionCatalog.displayLabel(DrawActionCatalog.FLASHLIGHT))
     }
 }
