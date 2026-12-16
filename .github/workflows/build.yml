@@ -1,37 +1,52 @@
-
-name: Build Android APK
+name: Build signed Android APK
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '17'
 
-      - name: Install Android SDK
+      - name: Install Android SDK packages
+        shell: bash
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-36.1"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" "platforms;android-36.1" "build-tools;36.0.0"
 
-      - name: Build APK
+      - name: Test and build the signed release
+        run: bash ./gradlew --no-daemon testDebugUnitTest assembleRelease --stacktrace
+
+      - name: Verify release signature
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          apk=app/build/outputs/apk/release/app-release.apk
+          expected=00e2fd007234dba0eb8ceb2f8365cd060cda8c664c056fce6bd77be136fc7289
+          certs=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk")
+          actual=$(awk '/certificate SHA-256 digest:/ {print $NF}' <<< "$certs")
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Unexpected APK signing certificate. Upload blocked."
+            exit 1
+          fi
 
-      - name: Upload APK
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
           name: Retro-Launcher
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
