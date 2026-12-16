@@ -238,6 +238,78 @@ class Prefs(context: Context) {
     private val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences("retro_launcher", Context.MODE_PRIVATE)
 
+    private val previousLook = context.applicationContext.getSharedPreferences("previous_look", Context.MODE_PRIVATE)
+    private val lookKeys = setOf("theme", "home_style", "home_style_strength", "home_design",
+        "icon_style", "home_apps_bottom", "colors", "tint", "contrast", "palette_1", "palette_2", "palette_3")
+
+    private fun copyLook(values: Map<String, *>, destination: SharedPreferences) {
+        val edit = destination.edit()
+        for (key in lookKeys) when (val value = values[key]) {
+            is String -> edit.putString(key, value)
+            is Int -> edit.putInt(key, value)
+            is Boolean -> edit.putBoolean(key, value)
+            null -> edit.remove(key)
+        }
+        if (destination === previousLook) edit.putBoolean("saved", true)
+        edit.apply()
+    }
+
+    fun rememberLook() = copyLook(sp.all, previousLook)
+
+    fun restoreLook() {
+        val saved = previousLook.all
+        if (saved["saved"] != true) return
+        rememberLook()
+        copyLook(saved, sp)
+    }
+
+    val hasPreviousLook get() = previousLook.getBoolean("saved", false)
+
+    var setupSeen: Boolean
+        get() = sp.getBoolean("setup_seen", false)
+        set(value) = sp.edit().putBoolean("setup_seen", value).apply()
+
+    var motion: Boolean
+        get() = sp.getBoolean("motion_v2", true)
+        set(value) = sp.edit().putBoolean("motion_v2", value).apply()
+
+    var preciseGestures: Boolean
+        get() = sp.getBoolean("precise_gestures", false)
+        set(value) = sp.edit().putBoolean("precise_gestures", value).apply()
+
+    fun palette(slot: Int) = Palette.parse(sp.getString("palette_$slot", null))
+
+    fun applyPalette(slot: Int, colors: Palette) {
+        require(slot in 1..3 && colors.readable())
+        rememberLook()
+        val design = Theme.homeDesign.key
+        sp.edit().putString("palette_$slot", colors.encode()).putString("theme", "palette_$slot")
+            .putString("home_design", design).putString("colors", "dark")
+            .putInt("tint", 0).putInt("contrast", 0).apply()
+    }
+
+    fun exportSetup(output: java.io.OutputStream, context: Context) {
+        val snapshot = sp.all
+        val photo = if (snapshot["home_style"] == "photo") PersonalWallpaper.bytes(context) else null
+        LauncherBackup.write(output, snapshot, photo)
+    }
+
+    fun importSetup(values: Map<String, Any>) {
+        previousLook.edit().clear().apply()
+        val edit = sp.edit()
+        LauncherBackup.keys.forEach { edit.remove(it) }
+        for ((key, value) in values) {
+            require(key in LauncherBackup.keys)
+            when (value) {
+                is Boolean -> edit.putBoolean(key, value)
+                is Int -> edit.putInt(key, value)
+                is String -> edit.putString(key, value)
+                is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+            }
+        }
+        check(edit.putBoolean("setup_seen", true).putBoolean("home_edit_mode", false).commit())
+    }
+
     var themeId: String
         get() = sp.getString("theme", "classic") ?: "classic"
         set(v) = sp.edit().putString("theme", v).apply()

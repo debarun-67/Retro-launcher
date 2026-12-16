@@ -50,3 +50,16 @@ jobs:
           name: Retro-Launcher
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Package offline guide with the verified APK
+        run: |
+          mkdir -p build/guide
+          cp docs/index.html docs/*.png build/guide/
+          cp app/build/outputs/apk/release/app-release.apk build/guide/
+
+      - name: Upload offline guide
+        uses: actions/upload-artifact@v4
+        with:
+          name: GDRetro-Guide
+          path: build/guide/
+          if-no-files-found: error

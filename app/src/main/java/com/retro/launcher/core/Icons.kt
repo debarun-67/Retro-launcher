@@ -19,8 +19,11 @@ object Icons {
     )
 
     private val icons = LinkedHashMap<String, PixelIcon>()
-    private val cache = HashMap<String, Bitmap>()
-    private val fallbackCache = HashMap<String, Bitmap>()
+    private fun bitmapCache(limit: Int) = object : android.util.LruCache<String, Bitmap>(limit) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val cache by lazy { bitmapCache(4 * 1024 * 1024) }
+    private val fallbackCache by lazy { bitmapCache(1024 * 1024) }
 
     private fun rows(vararg lines: String): IntArray {
         val out = IntArray(12)
@@ -678,8 +681,8 @@ object Icons {
     fun get(id: String): PixelIcon? = icons[id]
 
     fun clearCache() {
-        cache.clear()
-        fallbackCache.clear()
+        cache.evictAll()
+        fallbackCache.evictAll()
     }
 
     fun resolveIconId(packageName: String, label: String, overrideId: String?): String? {
@@ -850,7 +853,7 @@ object Icons {
         }
 
         if (style == IconStyle.PIXEL) {
-            map[cacheKey] = glyphBmp
+            map.put(cacheKey, glyphBmp)
             return glyphBmp
         }
 
@@ -1101,7 +1104,7 @@ object Icons {
         }
 
         glyphBmp.recycle()
-        map[cacheKey] = dst
+        map.put(cacheKey, dst)
         return dst
     }
 }

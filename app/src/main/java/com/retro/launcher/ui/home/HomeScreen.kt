@@ -2,6 +2,7 @@ package com.retro.launcher.ui.home
 
 import com.retro.launcher.core.PersonalWallpaper
 import android.content.Context
+import com.retro.launcher.ui.appendSamples
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -294,10 +295,7 @@ class HomeScreen(
             invalidate()
             return true
         }
-        if (currentPage != 0) {
-            snapToPage(0, animate = true)
-            return true
-        }
+        // Back stays on the current home page, including the side panel.
         return true
     }
 
@@ -393,6 +391,7 @@ class HomeScreen(
         val now = System.currentTimeMillis()
         dateStr = SimpleDateFormat("EEE MMM d", Locale.US).format(Date(now))
         tempStr = weather.formattedTemperature()
+        if (Theme.homeDesign.usesSignatureHeader) return
         for (cell in cells) {
             cell.bind(now)
         }
@@ -1214,7 +1213,7 @@ class HomeScreen(
         val copy = drawStrokes.map { it.toList() }
         drawStrokes.clear()
         val shortcuts = prefs.drawShortcuts
-        val match = DrawGestureRecognizer.recognize(copy, shortcuts.keys, prefs.customDrawTemplates)
+        val match = DrawGestureRecognizer.recognize(copy, shortcuts.keys, prefs.customDrawTemplates, prefs.preciseGestures)
         if (match != null && !shortcuts[match.letter].isNullOrBlank()) {
             val launched = appRepo.launchDrawShortcut(
                 letter = match.letter,
@@ -1572,11 +1571,8 @@ class HomeScreen(
                 if (dragAxis == DragAxis.DRAW_STROKE) {
                     val cur = drawStrokes.lastOrNull()
                     if (cur != null) {
-                        val prev = cur.lastOrNull()
-                        if (prev == null || kotlin.math.hypot(x - prev.x, y - prev.y) >= 2.5f) {
-                            cur.add(DrawGestureRecognizer.StrokePt(x, y))
-                            invalidate()
-                        }
+                        if (cur.appendSamples(event)) invalidate()
+
                     }
                     return true
                 }
@@ -1667,7 +1663,7 @@ class HomeScreen(
                     if (downInEmptyDrawPad && (abs(dxDown) > touchSlop || abs(dyDown) > touchSlop)) {
                         val s = ArrayList<DrawGestureRecognizer.StrokePt>()
                         s.add(DrawGestureRecognizer.StrokePt(downX, downY))
-                        s.add(DrawGestureRecognizer.StrokePt(x, y))
+                        s.appendSamples(event)
                         drawStrokes.add(s)
                         dragAxis = DragAxis.DRAW_STROKE
                         drawToastText = null

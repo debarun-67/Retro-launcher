@@ -167,6 +167,7 @@ object DrawGestureRecognizer {
         // Keep the public call signature. Assignments must never bias recognition.
         @Suppress("UNUSED_PARAMETER") activeLetters: Set<String> = emptySet(),
         customEncodedTemplates: Map<String, String> = emptyMap(),
+        strict: Boolean = false,
     ): MatchResult? {
         val cleaned = strokes.filter { it.size >= 2 }
         if (cleaned.isEmpty()) return null
@@ -202,7 +203,7 @@ object DrawGestureRecognizer {
             if (multiStroke) return min(ordered, chamferDistance(normPts, template))
             val gap = hypot(template.first().x - template.last().x, template.first().y - template.last().y)
             val lengthRatio = normPathLen / polylineLength(template).coerceAtLeast(0.001f)
-            if (lengthRatio !in 0.72f..1.35f) return ordered
+            if (lengthRatio !in 0.72f..1.35f) return if (strict) Float.MAX_VALUE else ordered
             if (endGap <= 0.18f && gap <= 0.18f) return min(ordered, chamferDistance(normPts, template))
             // Allow corners to fall at slightly different positions along an open path.
             if (ordered > 0.19f) return ordered
@@ -225,7 +226,7 @@ object DrawGestureRecognizer {
         // recordings still have to be distinguishable, even for assigned shortcuts.
         val closestCustom = bestScoreByLetter.minByOrNull { it.value }
         if (closestCustom != null && closestCustom.value <= 0.075f) {
-            return selectMatch(bestScoreByLetter)
+            return selectMatch(bestScoreByLetter, strict)
         }
 
         // Compare stems against custom candidates too, so they cannot bypass rejection.
@@ -260,16 +261,18 @@ object DrawGestureRecognizer {
             }
         }
 
-        return selectMatch(bestScoreByLetter)
+        return selectMatch(bestScoreByLetter, strict)
     }
 
     // Distances are measured in fractions of the longest side of the drawing.
     // Compare distinct keys so multiple examples of one sign never compete.
-    private fun selectMatch(scores: Map<String, Float>): MatchResult? {
+    private fun selectMatch(scores: Map<String, Float>, strict: Boolean): MatchResult? {
         val best = scores.minByOrNull { it.value } ?: return null
-        if (best.value > 0.11f) return null
+        val limit = if (strict) 0.084f else 0.11f
+        val margin = if (strict) 0.034f else 0.022f
+        if (!best.value.isFinite() || best.value > limit) return null
         if (scores.any { (key, distance) ->
-                key != best.key && distance - best.value < 0.022f
+                key != best.key && distance - best.value < margin
             }) return null
         return MatchResult(best.key, 1f - best.value / 0.44f)
     }
@@ -543,24 +546,22 @@ object DrawGestureRecognizer {
     }
 
     private fun chamferDistance(a: List<StrokePt>, b: List<StrokePt>): Float {
+        // Evaluate each point pair once. Only the nearest distances need square roots.
+        val nearestB = FloatArray(b.size) { Float.MAX_VALUE }
         var sumA = 0f
         for (pa in a) {
             var best = Float.MAX_VALUE
-            for (pb in b) {
-                val d = hypot(pa.x - pb.x, pa.y - pb.y)
-                if (d < best) best = d
+            for (j in b.indices) {
+                val dx = pa.x - b[j].x
+                val dy = pa.y - b[j].y
+                val distance = dx * dx + dy * dy
+                if (distance < best) best = distance
+                if (distance < nearestB[j]) nearestB[j] = distance
             }
-            sumA += best
+            sumA += kotlin.math.sqrt(best)
         }
         var sumB = 0f
-        for (pb in b) {
-            var best = Float.MAX_VALUE
-            for (pa in a) {
-                val d = hypot(pa.x - pb.x, pa.y - pb.y)
-                if (d < best) best = d
-            }
-            sumB += best
-        }
+        for (distance in nearestB) sumB += kotlin.math.sqrt(distance)
         return (sumA / a.size + sumB / b.size) * 0.5f
     }
 

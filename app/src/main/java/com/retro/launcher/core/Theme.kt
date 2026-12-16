@@ -505,11 +505,26 @@ object Theme {
         return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, dm)
     }
 
-    fun apply(prefs: Prefs, nowMillis: Long = System.currentTimeMillis()) {
-        val spec = findTheme(prefs.themeId)
+    fun apply(prefs: Prefs, nowMillis: Long = System.currentTimeMillis(),
+              preview: ThemeSpec? = null, previewDesign: HomeDesign? = null) {
+        for (slot in 1..3) {
+            val key = "palette_$slot"
+            val colors = prefs.palette(slot)
+            if (colors == null || !colors.readable()) {
+                specs.remove(key)
+                continue
+            }
+            registerTheme(findTheme("classic").copy(
+                id = key, label = "Mix $slot", note = "Personal colours",
+                bg = colors.background, ink = colors.background, fg = colors.foreground,
+                dim = colors.accent, fillDot = colors.accent, homeLabel = colors.foreground,
+                lcd = colors.foreground, lcdDot = colors.accent, lcdInk = colors.background,
+            ))
+        }
+        val spec = preview ?: findTheme(prefs.themeId)
         activeSpec = spec
         iconStyle = prefs.iconStyle
-        homeDesign = resolveHomeDesign(prefs.themeId, prefs.homeDesignOverride)
+        homeDesign = previewDesign ?: resolveHomeDesign(spec.id, prefs.homeDesignOverride)
         isLight = when (prefs.colorsMode) {
             ColorsMode.LIGHT -> true
             ColorsMode.DARK -> false

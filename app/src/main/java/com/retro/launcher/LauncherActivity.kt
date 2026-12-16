@@ -90,7 +90,6 @@ class LauncherActivity : Activity(), LauncherHost {
 
     private var visibleReceiversRegistered = false
     private var isResumedState = false
-    private var askedBtThisSession = false
     private var leftPagerThisScreenSession = false
     private var screenOffReceiverRegistered = false
 
@@ -191,6 +190,11 @@ class LauncherActivity : Activity(), LauncherHost {
         )
         drawerScreen = DrawerScreen(this, this, prefs, appRepo)
 
+        val firstLaunch = !prefs.essentialsInitialized && !prefs.setupSeen
+        if (firstLaunch) {
+            prefs.weatherEnabled = false
+            prefs.themeId = "signal"
+        }
         appRepo.loadIfNeeded()
         appRepo.setOnChangeListener {
             homeScreen.refreshData()
@@ -224,6 +228,11 @@ class LauncherActivity : Activity(), LauncherHost {
 
         val initialRoot: Screen = if (shouldShowPager()) getOrCreatePager() else homeScreen
         setRootScreen(initialRoot)
+        if (firstLaunch) {
+            prefs.setupSeen = true
+            applyThemeAndRefresh()
+            push(SettingsScreens.welcome(this, this, prefs, appRepo))
+        }
         applyWindowAppearance()
         applyNotificationBar()
 
@@ -306,6 +315,15 @@ class LauncherActivity : Activity(), LauncherHost {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            com.retro.launcher.core.Icons.clearCache()
+            MonochromeLogos.clear()
+            com.retro.launcher.core.HomeStyles.clearCache()
+        }
+    }
+
     override fun onDestroy() {
         mediaState.stop()
         statusInfo.stop()
@@ -321,17 +339,17 @@ class LauncherActivity : Activity(), LauncherHost {
     }
 
     private fun refreshHomeSourcesOnResume() {
-        healthData.refreshIfNeeded {
-            homeScreen.refreshData()
+        val metrics = !Theme.homeDesign.usesSignatureHeader
+        val widgets = prefs.widgetPlacements
+        if (metrics || widgets.any { it.type == "health" }) {
+            healthData.refreshIfNeeded { homeScreen.onTimeTick() }
+            steps.sampleOnResume { homeScreen.onTimeTick() }
         }
-        steps.sampleOnResume {
-            homeScreen.refreshData()
+        if (metrics || widgets.any { it.type == "screen_time" }) {
+            screenTime.refreshIfNeeded { homeScreen.onTimeTick() }
         }
-        screenTime.refreshIfNeeded {
-            homeScreen.refreshData()
-        }
-        weather.refreshIfStale {
-            homeScreen.refreshData()
+        if (metrics || widgets.any { it.type == "weather" || it.type == "weather_detailed" }) {
+            weather.refreshIfStale { homeScreen.onTimeTick() }
         }
         mediaState.start {
             homeScreen.invalidate()
@@ -395,6 +413,11 @@ class LauncherActivity : Activity(), LauncherHost {
         applyWindowAppearance()
         screen.onInsetsChanged(topInsetPx, bottomInsetPx)
         screen.onThemeChanged()
+        if (prefs.motion && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            screen.view.alpha = 0.6f
+            screen.view.translationY = Theme.dp(6f)
+            screen.view.animate().alpha(1f).translationY(0f).setDuration(130).start()
+        }
         screen.onShow()
     }
 
@@ -437,6 +460,9 @@ class LauncherActivity : Activity(), LauncherHost {
             refreshHomeSourcesOnResume()
         }
     }
+
+    @Deprecated("Fallback for devices dispatching legacy Back events")
+    override fun onBackPressed() = handleBack()
 
     private fun handleBack() {
         if (activeOverlay != null) {
@@ -486,10 +512,6 @@ class LauncherActivity : Activity(), LauncherHost {
             controller.show(WindowInsets.Type.statusBars())
         } else {
             controller.hide(WindowInsets.Type.statusBars())
-            if (!askedBtThisSession && isResumedState && !statusInfo.hasBluetoothPermission()) {
-                askedBtThisSession = true
-                requestBluetoothPermission()
-            }
         }
         syncCustomStatusBar()
     }
@@ -540,7 +562,10 @@ class LauncherActivity : Activity(), LauncherHost {
     }
 
     override fun requestBluetoothPermission() {
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) return
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            return
+        }
         requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQ_BLUETOOTH)
     }
 
@@ -730,8 +755,73 @@ class LauncherActivity : Activity(), LauncherHost {
         }
     }
 
+    private fun message(text: String) {
+        android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    override fun pickSetup(export: Boolean) {
+        val action = if (export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT
+        val document = Intent(action).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(if (export) "application/octet-stream" else "*/*")
+        if (export) document.putExtra(Intent.EXTRA_TITLE, "GDRetro-${java.time.LocalDate.now()}.retro")
+        try {
+            startActivityForResult(document, if (export) REQ_EXPORT else REQ_IMPORT)
+        } catch (_: android.content.ActivityNotFoundException) {
+            message("No system file picker available")
+        }
+    }
+
+    private fun transferSetup(uri: Uri, export: Boolean) {
+        BgExecutor.execute {
+            try {
+                if (export) {
+                    requireNotNull(contentResolver.openOutputStream(uri, "wt")).buffered().use {
+                        prefs.exportSetup(it, applicationContext)
+                    }
+                    BgExecutor.postMain { message("Setup saved") }
+                } else {
+                    val snapshot = requireNotNull(contentResolver.openInputStream(uri)).buffered().use {
+                        com.retro.launcher.core.LauncherBackup.read(it)
+                    }
+                    val photo = snapshot.photo?.let { PersonalWallpaper.unpack(it) }
+                    BgExecutor.postMain {
+                        if (isFinishing || isDestroyed || !isResumedState) return@postMain
+                        showActionOverlay("Replace current setup?", listOf(
+                            "Cancel" to { },
+                            "Restore settings and shortcuts" to {
+                                fun applySettings() {
+                                    BgExecutor.execute {
+                                        val restored = runCatching { prefs.importSetup(snapshot.values) }.isSuccess
+                                        BgExecutor.postMain {
+                                            if (!restored) message("Could not save settings")
+                                            else if (!isDestroyed && !isFinishing) {
+                                                com.retro.launcher.core.HomeStyles.clearCache()
+                                                message("Setup restored")
+                                                recreate()
+                                            }
+                                        }
+                                    }
+                                }
+                                if (photo == null) applySettings()
+                                else PersonalWallpaper.save(applicationContext, photo) { ok ->
+                                    if (ok) applySettings() else message("Could not save wallpaper")
+                                }
+                            },
+                        ))
+                    }
+                }
+            } catch (_: Exception) {
+                BgExecutor.postMain { message(if (export) "Could not save setup" else "Invalid or unreadable GDRetro backup") }
+            }
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_EXPORT || requestCode == REQ_IMPORT) {
+            if (resultCode == RESULT_OK) data?.data?.let { transferSetup(it, requestCode == REQ_EXPORT) }
+            return
+        }
         if (requestCode == PICK_WALLPAPER) {
             if (resultCode != RESULT_OK) return
             val uri = data?.data ?: return
@@ -901,6 +991,8 @@ class LauncherActivity : Activity(), LauncherHost {
     }
 
     companion object {
+        private const val REQ_EXPORT = 7402
+        private const val REQ_IMPORT = 7403
         private const val REQ_ACTIVITY = 101
         private const val REQ_HOME_ROLE = 102
         private const val REQ_BLUETOOTH = 103

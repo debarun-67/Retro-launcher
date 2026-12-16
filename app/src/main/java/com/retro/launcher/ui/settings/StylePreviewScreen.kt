@@ -351,6 +351,7 @@ class StylePreviewScreen(
     }
 
     private fun saveHomeSelection(strength: Int) {
+        prefs.rememberLook()
         prefs.homeStyleId = style.id
         prefs.homeStyleStrength = strength
         HomeStyles.clearCache()

@@ -17,6 +17,16 @@ object PersonalWallpaper {
 
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "home-photo.png"))
 
+    fun bytes(context: Context): ByteArray = file(context).readFully()
+
+    fun unpack(bytes: ByteArray): Bitmap {
+        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        require(options.outMimeType == "image/png" && options.outWidth in 1..2560 &&
+            options.outHeight in 1..2560 && options.outWidth.toLong() * options.outHeight <= 3201000)
+        return requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+    }
+
     fun restore(context: Context, onReady: () -> Unit) {
         if (active != null) return
         BgExecutor.execute {

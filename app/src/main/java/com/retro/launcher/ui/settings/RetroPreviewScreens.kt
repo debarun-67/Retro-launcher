@@ -1,6 +1,7 @@
 package com.retro.launcher.ui.settings
 
 import android.content.Context
+import com.retro.launcher.ui.appendSamples
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -12,6 +13,8 @@ import android.view.ViewConfiguration
 import com.retro.launcher.core.DrawGestureRecognizer
 import com.retro.launcher.core.Fonts
 import com.retro.launcher.core.AppGrid
+import com.retro.launcher.core.PersonalWallpaper
+import com.retro.launcher.core.ThemeSpec
 import com.retro.launcher.core.HomeDesign
 import com.retro.launcher.core.HomeStyles
 import com.retro.launcher.core.IconStyle
@@ -566,6 +569,7 @@ class HomeLayoutPreviewScreen(
     private val prefs: Prefs,
     private val appRepo: AppRepo,
     initialDesign: HomeDesign,
+    private val candidate: ThemeSpec? = null,
 ) : View(context), Screen {
 
     override val view: View get() = this
@@ -583,6 +587,20 @@ class HomeLayoutPreviewScreen(
     private var topInset = 0
     private var bottomInset = 0
     private var currentIdx: Int = HomeDesign.entries.indexOf(initialDesign).coerceAtLeast(0)
+    private var useThemeWallpaper = false
+    private var useThemeLayout = false
+    private val selectedDesign: HomeDesign
+        get() = if (candidate != null && useThemeLayout) candidate.homeDesign else HomeDesign.entries[currentIdx]
+
+    override fun onShow() {
+        candidate?.let { Theme.apply(prefs, preview = it, previewDesign = selectedDesign) }
+        invalidate()
+    }
+
+    override fun onHide() {
+        if (candidate != null) Theme.apply(prefs)
+    }
+
     private var statusMessage: String? = null
 
     private val backRect = RectF()
@@ -618,20 +636,17 @@ class HomeLayoutPreviewScreen(
         if (w <= 0f || h <= 0f) return
 
         hitZones.clear()
-        val design = HomeDesign.entries[currentIdx]
-
-        // Backdrop
-        canvas.drawRect(0f, 0f, w, h, Theme.bgPaint)
-        HomeStyles.getBackdropBitmap(prefs.homeStyleId, width, height, prefs.homeStyleStrength)?.let {
-            canvas.drawBitmap(it, 0f, 0f, null)
-        }
+        val design = selectedDesign
+        val style = candidate?.pairedBackdropId?.takeIf { useThemeWallpaper } ?: prefs.homeStyleId
+        val photo = if (style == PersonalWallpaper.style.id) PersonalWallpaper.active else null
+        HomeStyles.drawPreviewBackdrop(canvas, style, w, h, prefs.homeStyleStrength, photo)
 
         // Top header bar
-        val hdrBottom = DrawKit.drawHeader(canvas, w, topInset, "Preview · ${design.label}", true, textPaint, iconPaint, backRect)
+        val hdrBottom = DrawKit.drawHeader(canvas, w, topInset, candidate?.label ?: "Preview · ${design.label}", true, textPaint, iconPaint, backRect)
         hitZones.add(RectF(backRect) to { host.pop() })
 
         val margin = Theme.screenMarginH
-        val countBadge = "${currentIdx + 1}/${HomeDesign.entries.size}"
+        val countBadge = if (candidate != null) "" else "${currentIdx + 1}/${HomeDesign.entries.size}"
         Fonts.applyPixel(textPaint, Theme.dp(10f), Theme.dim, 0.1f)
         val cFm = textPaint.fontMetrics
         val hdrCy = topInset + Theme.dp(8f) + Theme.dp(46f) * 0.5f
@@ -646,7 +661,8 @@ class HomeLayoutPreviewScreen(
         val innerW = (dockR - dockL) - pad * 2f
         val segH = Theme.dp(30f)
         val btnH = Theme.dp(36f)
-        val dockH = pad * 2f + Theme.dp(34f) + Theme.dp(20f) + segH + Theme.dp(10f) + btnH
+        val dockH = pad * 2f + Theme.dp(34f) + Theme.dp(20f) + segH + Theme.dp(10f) + btnH +
+            Theme.dp(if (candidate?.pairedBackdropId != null) 70f else 0f)
         val dockB = h - bottomInset - Theme.dp(12f)
         val dockT = dockB - dockH
 
@@ -665,12 +681,11 @@ class HomeLayoutPreviewScreen(
         fillPaint.style = Paint.Style.FILL
         fillPaint.color = Theme.bg
         canvas.drawRect(boxL, boxT, boxL + boxW, boxT + boxH, fillPaint)
-        HomeStyles.getBackdropBitmap(prefs.homeStyleId, width, height, prefs.homeStyleStrength)?.let { bmp ->
-            canvas.save()
-            canvas.clipRect(boxL, boxT, boxL + boxW, boxT + boxH)
-            canvas.drawBitmap(bmp, null, RectF(boxL, boxT, boxL + boxW, boxT + boxH), null)
-            canvas.restore()
-        }
+        canvas.save()
+        canvas.clipRect(boxL, boxT, boxL + boxW, boxT + boxH)
+        canvas.translate(boxL, boxT)
+        HomeStyles.drawPreviewBackdrop(canvas, style, boxW, boxH, prefs.homeStyleStrength, photo)
+        canvas.restore()
         DrawKit.drawCrispBorder(canvas, boxL, boxT, boxL + boxW, boxT + boxH, Theme.borderPx, Theme.fgStrokePaint)
 
         // Render actual Home layout scaled cleanly inside the viewport frame
@@ -689,6 +704,47 @@ class HomeLayoutPreviewScreen(
 
         val innerL = dockL + pad
         var cy = dockT + pad
+        if (candidate != null) {
+            Fonts.applyMono(textPaint, Theme.dp(13f), Theme.fg)
+            canvas.drawText("Layout · ${design.label}", innerL, cy - textPaint.ascent(), textPaint)
+            cy += Theme.dp(28f)
+            val gap = Theme.dp(8f)
+            val half = (innerW - gap) / 2f
+            val rowH = Theme.dp(42f)
+            listOf("KEEP MINE", "USE THEME").forEachIndexed { index, label ->
+                val left = innerL + index * (half + gap)
+                val useDefault = index == 1
+                drawDockBtn(canvas, RectF(left, cy, left + half, cy + rowH), label, useThemeLayout == useDefault) {
+                    useThemeLayout = useDefault
+                    Theme.apply(prefs, preview = candidate, previewDesign = selectedDesign)
+                    invalidate()
+                }
+            }
+            cy += rowH + Theme.dp(12f)
+            if (candidate.pairedBackdropId != null) {
+                Fonts.applyMono(textPaint, Theme.dp(13f), Theme.fg)
+                canvas.drawText("Wallpaper · ${HomeStyles.find(style).label}", innerL, cy - textPaint.ascent(), textPaint)
+                cy += Theme.dp(20f)
+                listOf("KEEP MINE", "USE THEME").forEachIndexed { index, label ->
+                    val left = innerL + index * (half + gap)
+                    val paired = index == 1
+                    drawDockBtn(canvas, RectF(left, cy, left + half, cy + rowH), label, useThemeWallpaper == paired) {
+                        useThemeWallpaper = paired
+                        invalidate()
+                    }
+                }
+                cy += rowH + Theme.dp(8f)
+            }
+            drawDockBtn(canvas, RectF(innerL, cy, innerL + innerW, dockB - pad), "APPLY THEME", true) {
+                prefs.rememberLook()
+                prefs.themeId = candidate.id
+                prefs.homeDesignOverride = if (useThemeLayout) "auto" else selectedDesign.key
+                if (useThemeWallpaper) candidate.pairedBackdropId?.let { prefs.homeStyleId = it }
+                host.pop()
+                host.applyThemeAndRefresh()
+            }
+            return
+        }
         val isExplicit = prefs.homeDesignOverride == design.key
         val autoDesign = Theme.findTheme(prefs.themeId).homeDesign
         val badge = statusMessage ?: when {
@@ -736,6 +792,7 @@ class HomeLayoutPreviewScreen(
             hitZones.add(RectF(sl, cy - Theme.dp(4f), sr, cy + segH + Theme.dp(4f)) to {
                 val wantBottom = (i == 1)
                 if (prefs.homeAppsAlignBottom != wantBottom) {
+                    prefs.rememberLook()
                     prefs.homeAppsAlignBottom = wantBottom
                     statusMessage = if (wantBottom) "APPS MOVED TO BOTTOM" else "APPS MOVED TO TOP"
                     invalidate()
@@ -758,6 +815,7 @@ class HomeLayoutPreviewScreen(
         }
         val autoL = innerL + navW + gap
         drawDockBtn(canvas, RectF(autoL, cy, autoL + autoW, cy + btnH), "BY THEME", filled = prefs.homeDesignOverride == "auto") {
+            prefs.rememberLook()
             prefs.homeDesignOverride = "auto"
             host.applyThemeAndRefresh()
             statusMessage = "FOLLOWING THEME (${Theme.findTheme(prefs.themeId).homeDesign.label.uppercase()})"
@@ -765,6 +823,7 @@ class HomeLayoutPreviewScreen(
         }
         val applyL = autoL + autoW + gap
         drawDockBtn(canvas, RectF(applyL, cy, applyL + applyW, cy + btnH), "USE LAYOUT", filled = isExplicit) {
+            prefs.rememberLook()
             prefs.homeDesignOverride = design.key
             host.applyThemeAndRefresh()
             statusMessage = "${design.label.uppercase()} APPLIED"
@@ -1091,6 +1150,7 @@ class IconStylePreviewScreen(
         }
         val appL = innerL + navW + gap
         drawDockBtn(canvas, RectF(appL, dy, appL + applyW, dy + btnH), "APPLY ICON STYLE", filled = isActive) {
+            prefs.rememberLook()
             prefs.iconStyle = style
             host.applyThemeAndRefresh()
             statusMessage = "${style.label.uppercase()} APPLIED"
@@ -1340,11 +1400,8 @@ class DrawGesturePadScreen(
                 if (drawingInPad) {
                     val cur = strokes.lastOrNull()
                     if (cur != null && padRect.contains(x, y)) {
-                        val prev = cur.lastOrNull()
-                        if (prev == null || kotlin.math.hypot(x - prev.x, y - prev.y) >= 2.5f) {
-                            cur.add(DrawGestureRecognizer.StrokePt(x, y))
-                            invalidate()
-                        }
+                        if (cur.appendSamples(event, padRect)) invalidate()
+
                     }
                 }
                 return true
@@ -1362,7 +1419,7 @@ class DrawGesturePadScreen(
                         cur.add(endPt)
                     }
                     if (recordForLetter == null) {
-                        val match = DrawGestureRecognizer.recognize(strokes, prefs.drawShortcuts.keys, prefs.customDrawTemplates)
+                        val match = DrawGestureRecognizer.recognize(strokes, prefs.drawShortcuts.keys, prefs.customDrawTemplates, prefs.preciseGestures)
                         statusText = if (match != null) {
                             val target = appRepo.drawShortcutLabel(match.letter)
                             "Matched '${match.letter}' (${(match.confidence * 100).toInt()}%) -> $target"

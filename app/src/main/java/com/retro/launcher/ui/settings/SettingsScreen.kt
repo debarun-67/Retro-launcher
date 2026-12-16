@@ -51,6 +51,7 @@ open class CardSettingsScreen(
     context: Context,
     private val host: LauncherHost,
     private val screenTitle: String,
+    private val lookPrefs: Prefs? = null,
     private val sectionsProvider: () -> List<SettingSection>,
 ) : View(context), Screen {
 
@@ -101,12 +102,22 @@ open class CardSettingsScreen(
     }
 
     override fun onThemeChanged() {
-        invalidate()
+        if (lookPrefs != null) reloadSections() else invalidate()
     }
 
     fun reloadSections() {
         previewAlignBottom = useBottomPlacementInPreviews()
-        sections = sectionsProvider()
+        val pages = sectionsProvider()
+        val look = lookPrefs
+        sections = if (look != null && look.hasPreviousLook) {
+            listOf(SettingSection("APPEARANCE", listOf(
+                SettingRow.Nav("Previous look", { "Restore" }, "Undo the last launcher appearance change.") {
+                    look.restoreLook()
+                    host.applyThemeAndRefresh()
+                    reloadSections()
+                }
+            ))) + pages
+        } else pages
         invalidate()
     }
 
@@ -188,6 +199,8 @@ open class CardSettingsScreen(
                 val hasPreview = row.themeSwatch != null || row.stylePreviewId != null || row.homeDesignPreview != null || row.iconStylePreview != null
                 if (hasPreview) {
                     val prevRowH = Theme.dp(66f)
+                    val endY = topY + prevRowH + Theme.dp(4f)
+                    if (endY < headerBottom() || topY > height) return endY
                     val boxW = if (row.homeDesignPreview != null) Theme.dp(36f) else Theme.dp(40f)
                     val boxH = if (row.homeDesignPreview != null) Theme.dp(48f) else Theme.dp(40f)
                     val boxL = x
@@ -240,7 +253,6 @@ open class CardSettingsScreen(
                         Fonts.drawPixelTriangleRight(canvas, x + innerW, topY + prevRowH * 0.5f, Theme.dp(5f), iconPaint)
                     }
 
-                    val endY = topY + prevRowH + Theme.dp(4f)
                     DrawKit.drawDottedHLine(canvas, x, x + innerW, endY - Theme.dp(2f), Theme.dottedStep, Theme.fgPaint)
                     hitZones.add(HitZone(RectF(x - Theme.cardPad, topY, x + innerW + Theme.cardPad, endY), row.onClick))
                     return endY
@@ -572,6 +584,45 @@ open class CardSettingsScreen(
  * Factory for GDRetro settings and all settings sub-screens.
  */
 object SettingsScreens {
+    fun welcome(context: Context, host: LauncherHost, prefs: Prefs, repo: AppRepo) =
+        CardSettingsScreen(context, host, "GDRetro  /  2.0") {
+            listOf(
+                SettingSection("MAKE IT YOURS", listOf(
+                    SettingRow.Nav("Choose a look", { Theme.activeSpec.label },
+                        "Try a complete theme or the classic LCD.") {
+                        host.push(themePicker(context, host, prefs, repo))
+                    },
+                    SettingRow.Nav("Choose Home apps", { "Edit" }, "Hold an app to rearrange it in edit mode.") {
+                        host.push(com.retro.launcher.ui.essentials.EssentialsScreen(context, host, repo, targetPage = 0))
+                    },
+                    SettingRow.Nav("Try drawing", { "Practice" },
+                        "Draw a letter in empty Home space. Try P for Phone.") {
+                        host.push(DrawGesturePadScreen(context, host, prefs, repo, null))
+                    },
+                )),
+                SettingSection("YOUR DEVICE", listOf(
+                    SettingRow.Nav("Restore a setup", { "Open file" }, "Only open backups you trust.") { host.pickSetup(false) },
+                    SettingRow.Nav("Default launcher", { if (host.isDefaultLauncher()) "GDRetro" else "Choose" },
+                        "Optional. You can change this later in Android settings.") { host.requestDefaultLauncher() },
+                    SettingRow.Nav("Go to Home", { "Start" }, "Open the gear to change any setting later.") { host.popToRoot() },
+                )),
+            )
+        }
+
+    fun backups(context: Context, host: LauncherHost) =
+        CardSettingsScreen(context, host, "Backup & restore") {
+            listOf(SettingSection("LOCAL FILES", listOf(
+                SettingRow.Nav("Save setup", { "Export" },
+                    "Includes Home apps, folders, themes, gestures, notes and the active Home photo. Keep the unencrypted file private.") {
+                    host.pickSetup(true)
+                },
+                SettingRow.Nav("Restore setup", { "Import" },
+                    "Review before replacing your setup. Apps, permissions, focus code and activity history stay on this device.") {
+                    host.pickSetup(false)
+                },
+            )))
+        }
+
     fun main(
         context: Context,
         host: LauncherHost,
@@ -579,9 +630,40 @@ object SettingsScreens {
         appRepo: AppRepo,
         onOpenEssentials: (Int) -> Unit,
         onWeatherChanged: () -> Unit,
+        section: String? = null,
     ): CardSettingsScreen {
+        if (section == null) return CardSettingsScreen(context, host, "GDRetro  /  2.0") {
+            fun open(name: String) = host.push(main(context, host, prefs, appRepo, onOpenEssentials, onWeatherChanged, name))
+            listOf(
+                SettingSection("LOOK", listOf(
+                    SettingRow.Nav("Theme", { Theme.activeSpec.label }, themeSwatch = Theme.activeSpec) {
+                        host.push(themePicker(context, host, prefs, appRepo))
+                    },
+                    SettingRow.Nav("Colour lab", { "3 mixes" }) { host.push(PaletteScreen(context, host, prefs)) },
+                    SettingRow.Nav("Home layout", { Theme.homeDesign.label }) { host.push(homeDesignPicker(context, host, prefs, appRepo)) },
+                    SettingRow.Nav("Home & Lock style", { HomeStyles.find(prefs.homeStyleId).label }) { host.push(homeStylePicker(context, host, prefs)) },
+                    SettingRow.Nav("Icon style", { prefs.iconStyle.label }) { host.push(iconStylePicker(context, host, prefs)) },
+                    SettingRow.Nav("Display", { "Light & tint" }) { open("Display") },
+                )),
+                SettingSection("HOME", listOf(
+                    SettingRow.Nav("Apps & pages", { if (prefs.appDrawerEnabled) "Drawer" else "Library" }) { open("Home") },
+                    SettingRow.Nav("Widgets", { prefs.widgetPlacements.size.toString() }) { host.push(widgets(context, host, prefs)) },
+                    SettingRow.Nav("Draw board", { if (prefs.drawPadEnabled) "On" else "Off" }) { host.push(drawBoardSettings(context, host, prefs, appRepo)) },
+                    SettingRow.Nav("Search", { "Apps & files" }) { open("Search") },
+                    SettingRow.Nav("Backup & restore", { "Local" }) { host.push(backups(context, host)) },
+                )),
+                SettingSection("DEVICE", listOf(
+                    SettingRow.Nav("Access & launcher", { "Manage" }) { open("Access") },
+                    SettingRow.Nav("Time & weather", { "Region" }) { open("Region") },
+                    SettingRow.Nav("Battery & insights", { "Details" }) { open("Battery") },
+                    SettingRow.Nav("Quick setup", { "Guide" }) { host.push(welcome(context, host, prefs, appRepo)) },
+                    SettingRow.Nav("About", { "2.0" }) { open("About") },
+                )),
+            )
+        }
+
         lateinit var screen: CardSettingsScreen
-        screen = CardSettingsScreen(context, host, "GDRetro settings") {
+        screen = CardSettingsScreen(context, host, section, prefs.takeIf { section == "Display" }) {
             val homeRows = ArrayList<SettingRow>()
             homeRows.add(
                 SettingRow.Nav(
@@ -596,6 +678,7 @@ object SettingsScreens {
                     options = listOf("TOP", "BOTTOM"),
                     selectedIndex = { if (prefs.homeAppsAlignBottom) 1 else 0 },
                     onSelect = { idx ->
+                        prefs.rememberLook()
                         prefs.homeAppsAlignBottom = (idx == 1)
                     },
                 ),
@@ -677,35 +760,12 @@ object SettingsScreens {
                     onClick = { host.push(appLibrary(context, host, prefs, appRepo)) },
                 ),
             )
-            listOf(
+            val pages = listOf(
             SettingSection(
                 "SCREEN",
                 listOf(
-                    SettingRow.Nav(
-                        label = "Theme",
-                        value = { Theme.findTheme(prefs.themeId).label },
-                        onClick = { host.push(themePicker(context, host, prefs)) },
-                    ),
-                    SettingRow.Nav(
-                        label = "Home & Lock style",
-                        value = { HomeStyles.find(prefs.homeStyleId).label },
-                        onClick = { host.push(homeStylePicker(context, host, prefs)) },
-                    ),
-                    SettingRow.Nav(
-                        label = "Home layout",
-                        value = {
-                            val ov = HomeDesign.fromKey(prefs.homeDesignOverride)
-                            ov?.label ?: "By theme (${Theme.findTheme(prefs.themeId).homeDesign.label})"
-                        },
-                        helperText = "Follows your Theme's retro layout or preview & lock any design.",
-                        onClick = { host.push(homeDesignPicker(context, host, prefs, appRepo)) },
-                    ),
-                    SettingRow.Nav(
-                        label = "Icon style",
-                        value = { prefs.iconStyle.label },
-                        helperText = "10 retro icon styles with live previews (Pixel, Keycap, LED Grid, Bevel 3D, etc.).",
-                        onClick = { host.push(iconStylePicker(context, host, prefs)) },
-                    ),
+                    SettingRow.Toggle("Short transitions", checked = { prefs.motion },
+                        onToggle = { prefs.motion = it }),
                     SettingRow.Segmented(
                         label = "Colors",
                         options = listOf("LIGHT", "DARK", "FOLLOW SUN"),
@@ -717,6 +777,7 @@ object SettingsScreens {
                             }
                         },
                         onSelect = { idx ->
+                            prefs.rememberLook()
                             prefs.colorsMode = when (idx) {
                                 0 -> ColorsMode.LIGHT
                                 1 -> ColorsMode.DARK
@@ -731,6 +792,7 @@ object SettingsScreens {
                         max = 10,
                         value = { prefs.tint },
                         onChange = { v ->
+                            prefs.rememberLook()
                             prefs.tint = v
                             host.applyThemeAndRefresh()
                         },
@@ -741,6 +803,7 @@ object SettingsScreens {
                         max = 10,
                         value = { prefs.contrast },
                         onChange = { v ->
+                            prefs.rememberLook()
                             prefs.contrast = v
                             host.applyThemeAndRefresh()
                         },
@@ -759,13 +822,21 @@ object SettingsScreens {
             ),
             SettingSection(
                 "HOME",
-                homeRows + listOf(
+                homeRows,
+            ),
+            SettingSection(
+                "ACCESS",
+                listOf(
+                    SettingRow.Nav("Bluetooth", { "Manage" },
+                        "For connected accessory status and battery levels.") { host.requestBluetoothPermission() },
+                    SettingRow.Nav("Screen time", { "Manage" },
+                        "Usage access enables the screen time widget and insights.") { host.openUsageAccessSettings() },
                     SettingRow.Nav(
                         label = "Focus",
                         value = { if (prefs.focusCode.isEmpty()) "Code off" else "Code set" },
                         onClick = {
                             host.showInputOverlay(
-                                title = "Focus code (v1 stub)",
+                                title = "Focus code",
                                 hint = "Numeric code (optional)",
                                 initial = prefs.focusCode,
                                 numericOnly = true,
@@ -852,9 +923,7 @@ object SettingsScreens {
                         },
                         onToggle = { enabled ->
                             prefs.searchFilesEnabled = enabled
-                            if (enabled && !FileSearchRepo.hasAllFilesAccess()) {
-                                FileSearchRepo.openAllFilesAccessSettings(context)
-                            }
+
                             screen.reloadSections()
                         },
                     ),
@@ -997,7 +1066,13 @@ object SettingsScreens {
                     ),
                 ),
             ),
-        )
+            )
+            val target = when (section) {
+                "Display" -> "SCREEN"
+                "Battery" -> "BATTERY & INSIGHTS"
+                else -> section.uppercase()
+            }
+            pages.filter { it.title == target }
         }
         return screen
     }
@@ -1455,8 +1530,8 @@ object SettingsScreens {
         }
     }
 
-    fun themePicker(context: Context, host: LauncherHost, prefs: Prefs): CardSettingsScreen =
-        CardSettingsScreen(context, host, "Theme") {
+    fun themePicker(context: Context, host: LauncherHost, prefs: Prefs, repo: AppRepo): CardSettingsScreen =
+        CardSettingsScreen(context, host, "Theme", prefs) {
             fun rows(themes: List<ThemeSpec>) = themes.map { spec ->
                 val wallNote = spec.pairedBackdropId?.let { " + ${HomeStyles.find(it).label}" }.orEmpty()
                 val noteText = if (spec.homeDesign.isStudio || spec in ThemeCatalog.signatureThemes) {
@@ -1475,27 +1550,24 @@ object SettingsScreens {
                     showChevron = false,
                     themeSwatch = spec,
                     onClick = {
-                        prefs.themeId = spec.id
-                        if (spec.homeDesign.isStudio || spec in ThemeCatalog.signatureThemes) prefs.homeDesignOverride = "auto"
-                        spec.pairedBackdropId?.let {
-                            prefs.homeStyleId = it
-                            HomeStyles.clearCache()
-                        }
-                        host.applyThemeAndRefresh()
+                        host.push(HomeLayoutPreviewScreen(context, host, prefs, repo, Theme.homeDesign, spec))
                     },
                 )
             }
             listOf(
-                SettingSection("STUDIO · THEME + LAYOUT", rows(ThemeCatalog.studioThemes)),
-                SettingSection("FULL THEMES · APPLIES LAYOUT TOO", rows(ThemeCatalog.signatureThemes)),
+                SettingSection("MY COLOURS", listOf(
+                    SettingRow.Nav("Colour lab", { "Create" }) { host.push(PaletteScreen(context, host, prefs)) }
+                ) + rows(Theme.allThemes().filter { it.id.startsWith("palette_") })),
+                SettingSection("STUDIO", rows(ThemeCatalog.studioThemes)),
+                SettingSection("SIGNATURE", rows(ThemeCatalog.signatureThemes)),
                 SettingSection("FEATURED THEMES", rows(ThemeCatalog.featuredThemes)),
-                SettingSection("THEMES", rows(Theme.allThemes() - ThemeCatalog.studioThemes.toSet() - ThemeCatalog.featuredThemes.toSet() - ThemeCatalog.signatureThemes.toSet())),
+                SettingSection("THEMES", rows(Theme.allThemes().filterNot { it.id.startsWith("palette_") } - ThemeCatalog.studioThemes.toSet() - ThemeCatalog.featuredThemes.toSet() - ThemeCatalog.signatureThemes.toSet())),
             )
         }
 
     fun homeDesignPicker(context: Context, host: LauncherHost, prefs: Prefs, appRepo: AppRepo): CardSettingsScreen {
         lateinit var screen: CardSettingsScreen
-        screen = CardSettingsScreen(context, host, "Home layout") {
+        screen = CardSettingsScreen(context, host, "Home layout", prefs) {
             val autoDesign = Theme.findTheme(prefs.themeId).homeDesign
             val rows = ArrayList<SettingRow>(HomeDesign.entries.size + 1)
             rows.add(
@@ -1505,6 +1577,7 @@ object SettingsScreens {
                     helperText = "Each theme applies its matching retro Home layout automatically.",
                     showChevron = false,
                     onClick = {
+                        prefs.rememberLook()
                         prefs.homeDesignOverride = "auto"
                         host.applyThemeAndRefresh()
                         screen.reloadSections()
@@ -1535,6 +1608,7 @@ object SettingsScreens {
                             selectedIndex = { if (prefs.homeAppsAlignBottom) 1 else 0 },
                             helperText = "Updates every retro Home layout & thumbnail preview.",
                             onSelect = { idx ->
+                                prefs.rememberLook()
                                 prefs.homeAppsAlignBottom = (idx == 1)
                                 host.applyThemeAndRefresh()
                                 screen.reloadSections()
@@ -1551,7 +1625,7 @@ object SettingsScreens {
 
     fun iconStylePicker(context: Context, host: LauncherHost, prefs: Prefs): CardSettingsScreen {
         lateinit var screen: CardSettingsScreen
-        screen = CardSettingsScreen(context, host, "Icon style") {
+        screen = CardSettingsScreen(context, host, "Icon style", prefs) {
             listOf(
                 SettingSection(
                     "ICON RENDER STYLES",
@@ -1575,7 +1649,7 @@ object SettingsScreens {
 
     fun homeStylePicker(context: Context, host: LauncherHost, prefs: Prefs): CardSettingsScreen {
         lateinit var screen: CardSettingsScreen
-        screen = CardSettingsScreen(context, host, "Home & Lock style") {
+        screen = CardSettingsScreen(context, host, "Home & Lock style", prefs) {
             listOf(
                 SettingSection(
                     "PERSONAL WALLPAPER",
@@ -1869,6 +1943,13 @@ object SettingsScreens {
                                 prefs.drawPadEnabled = on
                                 screen.reloadSections()
                             },
+                        ),
+                        SettingRow.Segmented(
+                            label = "Recognition",
+                            options = listOf("BALANCED", "STRICT"),
+                            selectedIndex = { if (prefs.preciseGestures) 1 else 0 },
+                            helperText = "Strict skips uncertain matches. Record more variations under each shortcut.",
+                            onSelect = { prefs.preciseGestures = it == 1 },
                         ),
                         SettingRow.Toggle(
                             label = "Subtle corner guide",
