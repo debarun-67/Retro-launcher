@@ -764,7 +764,7 @@ object Icons {
         val bg = Theme.bg
         val dim = Theme.dim
 
-        val cacheKey = "${id ?: "fb_${label.trim().firstOrNull()?.uppercaseChar() ?: '?'}"}@$safeSz@$fg@$ink@$bg@${style.key}"
+        val cacheKey = "${id ?: "fb_${label.trim().firstOrNull()?.uppercaseChar() ?: '?'}"}@$safeSz@$fg@$ink@$bg@$dim@${style.key}"
         val map = if (id != null) cache else fallbackCache
         map[cacheKey]?.let { return it }
 
@@ -1035,6 +1035,68 @@ object Icons {
                 canvas.drawBitmap(glyphBmp, gx, gy, nearestPaint)
             }
 
+            IconStyle.FILM, IconStyle.PORT, IconStyle.DISC, IconStyle.FOLD, IconStyle.GEM,
+            IconStyle.UNDERLINE, IconStyle.LEAF, IconStyle.HALO, IconStyle.SHIELD, IconStyle.RAILS -> {
+                canvas.save()
+                canvas.scale(szF / 100f, szF / 100f)
+                paint.color = dim
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4.5f
+                paint.strokeJoin = Paint.Join.ROUND
+                when (style) {
+                    IconStyle.FILM -> {
+                        paint.style = Paint.Style.FILL
+                        for (i in 0..4) for (y in listOf(4f, 87f)) canvas.drawRect(3 + i * 20f, y, 16 + i * 20f, y + 9, paint)
+                    }
+                    IconStyle.PORT -> {
+                        canvas.drawCircle(50f, 50f, 40f, paint)
+                        repeat(8) {
+                            canvas.drawLine(50f, 0f, 50f, 9f, paint)
+                            canvas.rotate(45f, 50f, 50f)
+                        }
+                    }
+                    IconStyle.DISC -> {
+                        canvas.drawCircle(50f, 50f, 47f, paint)
+                        canvas.drawArc(11f, 11f, 89f, 89f, 200f, 90f, false, paint)
+                        canvas.drawArc(11f, 11f, 89f, 89f, 20f, 90f, false, paint)
+                    }
+                    IconStyle.FOLD -> canvas.drawPath(android.graphics.Path().apply {
+                        moveTo(6f, 5f); lineTo(72f, 5f); lineTo(94f, 27f); lineTo(94f, 95f); lineTo(6f, 95f); close()
+                        moveTo(72f, 5f); lineTo(72f, 27f); lineTo(94f, 27f)
+                    }, paint)
+                    IconStyle.GEM -> canvas.drawPath(android.graphics.Path().apply {
+                        moveTo(50f, 3f); lineTo(94f, 26f); lineTo(94f, 74f); lineTo(50f, 97f)
+                        lineTo(6f, 74f); lineTo(6f, 26f); close()
+                    }, paint)
+                    IconStyle.UNDERLINE -> {
+                        paint.strokeWidth = 7f
+                        canvas.drawLine(9f, 94f, 91f, 86f, paint)
+                    }
+                    IconStyle.LEAF -> canvas.drawRoundRect(4f, 4f, 96f, 96f, 44f, 44f, paint).also {
+                        canvas.drawPath(android.graphics.Path().apply {
+                            moveTo(4f, 50f); lineTo(4f, 96f); lineTo(50f, 96f)
+                            moveTo(96f, 50f); lineTo(96f, 4f); lineTo(50f, 4f)
+                        }, paint)
+                    }
+                    IconStyle.HALO -> repeat(3) {
+                        canvas.drawArc(5f, 5f, 95f, 95f, 10f, 96f, false, paint)
+                        canvas.rotate(120f, 50f, 50f)
+                    }
+                    IconStyle.SHIELD -> canvas.drawPath(android.graphics.Path().apply {
+                        moveTo(6f, 6f); lineTo(94f, 6f); lineTo(94f, 58f); quadTo(94f, 82f, 50f, 98f)
+                        quadTo(6f, 82f, 6f, 58f); close()
+                    }, paint)
+                    IconStyle.RAILS -> for (x in listOf(6f, 94f)) {
+                        canvas.drawLine(x, 5f, x, 95f, paint)
+                        canvas.drawLine(x, 13f, 50f + (x - 50f) * 0.73f, 13f, paint)
+                        canvas.drawLine(x, 87f, 50f + (x - 50f) * 0.73f, 87f, paint)
+                    }
+                    else -> error("Unexpected icon style")
+                }
+                canvas.restore()
+                val offset = ((szF - glyphSz) / 2).roundToInt().toFloat()
+                canvas.drawBitmap(glyphBmp, offset, offset, nearestPaint)
+            }
             IconStyle.PIXEL -> {}
         }
 

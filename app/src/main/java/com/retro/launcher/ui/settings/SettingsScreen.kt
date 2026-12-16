@@ -23,6 +23,7 @@ import com.retro.launcher.core.IconStyle
 import com.retro.launcher.core.Prefs
 import com.retro.launcher.core.TempUnit
 import com.retro.launcher.core.Theme
+import com.retro.launcher.core.ThemeCatalog
 import com.retro.launcher.core.ThemeSpec
 import com.retro.launcher.core.WidgetPlacement
 import com.retro.launcher.core.WidgetSize
@@ -443,6 +444,10 @@ open class CardSettingsScreen(
     }
 
     private fun drawThemeSwatchBox(canvas: Canvas, r: RectF, spec: ThemeSpec) {
+        if (spec.homeDesign.isStudio || spec in ThemeCatalog.featuredThemes) {
+            HomeStyles.drawThumbnail(canvas, requireNotNull(spec.pairedBackdropId), r, Theme.borderPx, spec)
+            return
+        }
         iconPaint.style = Paint.Style.FILL
         iconPaint.color = spec.fg
         canvas.drawRect(r, iconPaint)
@@ -1452,33 +1457,39 @@ object SettingsScreens {
 
     fun themePicker(context: Context, host: LauncherHost, prefs: Prefs): CardSettingsScreen =
         CardSettingsScreen(context, host, "Theme") {
-            listOf(
-                SettingSection(
-                    "THEMES",
-                    Theme.allThemes().map { spec ->
-                        val wallNote = spec.pairedBackdropId?.let { " + ${HomeStyles.find(it).label}" }.orEmpty()
-                        val noteText = if (!spec.note.isNullOrEmpty()) {
-                            "${spec.note} · ${spec.homeDesign.label}$wallNote"
-                        } else {
-                            "${spec.homeDesign.label}$wallNote"
+            fun rows(themes: List<ThemeSpec>) = themes.map { spec ->
+                val wallNote = spec.pairedBackdropId?.let { " + ${HomeStyles.find(it).label}" }.orEmpty()
+                val noteText = if (spec.homeDesign.isStudio || spec in ThemeCatalog.signatureThemes) {
+                    spec.homeDesign.note
+                } else if (spec in ThemeCatalog.featuredThemes) {
+                    "${spec.homeDesign.label}$wallNote"
+                } else if (!spec.note.isNullOrEmpty()) {
+                    "${spec.note} · ${spec.homeDesign.label}$wallNote"
+                } else {
+                    "${spec.homeDesign.label}$wallNote"
+                }
+                SettingRow.Nav(
+                    label = spec.label,
+                    value = { if (prefs.themeId == spec.id) "Active" else "" },
+                    helperText = noteText,
+                    showChevron = false,
+                    themeSwatch = spec,
+                    onClick = {
+                        prefs.themeId = spec.id
+                        if (spec.homeDesign.isStudio || spec in ThemeCatalog.signatureThemes) prefs.homeDesignOverride = "auto"
+                        spec.pairedBackdropId?.let {
+                            prefs.homeStyleId = it
+                            HomeStyles.clearCache()
                         }
-                        SettingRow.Nav(
-                            label = spec.label,
-                            value = { if (prefs.themeId == spec.id) "Active" else "" },
-                            helperText = noteText,
-                            showChevron = false,
-                            themeSwatch = spec,
-                            onClick = {
-                                prefs.themeId = spec.id
-                                spec.pairedBackdropId?.let {
-                                    prefs.homeStyleId = it
-                                    HomeStyles.clearCache()
-                                }
-                                host.applyThemeAndRefresh()
-                            },
-                        )
+                        host.applyThemeAndRefresh()
                     },
                 )
+            }
+            listOf(
+                SettingSection("STUDIO · THEME + LAYOUT", rows(ThemeCatalog.studioThemes)),
+                SettingSection("FULL THEMES · APPLIES LAYOUT TOO", rows(ThemeCatalog.signatureThemes)),
+                SettingSection("FEATURED THEMES", rows(ThemeCatalog.featuredThemes)),
+                SettingSection("THEMES", rows(Theme.allThemes() - ThemeCatalog.studioThemes.toSet() - ThemeCatalog.featuredThemes.toSet() - ThemeCatalog.signatureThemes.toSet())),
             )
         }
 
@@ -1566,6 +1577,16 @@ object SettingsScreens {
         lateinit var screen: CardSettingsScreen
         screen = CardSettingsScreen(context, host, "Home & Lock style") {
             listOf(
+                SettingSection(
+                    "PERSONAL WALLPAPER",
+                    listOf(SettingRow.Nav(
+                        label = "Choose photo",
+                        value = { if (prefs.homeStyleId == "photo") "Active" else "Gallery" },
+                        helperText = "Preview a photo for Home, Lock screen or both",
+                        showChevron = true,
+                        onClick = { host.pickWallpaper() },
+                    )),
+                ),
                 SettingSection(
                     "BACKDROP INTENSITY",
                     listOf(

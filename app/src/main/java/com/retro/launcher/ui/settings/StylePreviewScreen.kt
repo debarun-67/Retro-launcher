@@ -1,5 +1,6 @@
 package com.retro.launcher.ui.settings
 
+import com.retro.launcher.core.PersonalWallpaper
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Canvas
@@ -34,6 +35,7 @@ class StylePreviewScreen(
     private val host: LauncherHost,
     private val prefs: Prefs,
     private val style: HomeStyleSpec,
+    private val photo: android.graphics.Bitmap? = null,
 ) : View(context), Screen {
 
     override val view: View get() = this
@@ -83,7 +85,7 @@ class StylePreviewScreen(
         hitZones.clear()
 
         // 1. Live full-screen backdrop preview using active Theme palette.
-        HomeStyles.drawPreviewBackdrop(canvas, style.id, w, h, previewStrength)
+        HomeStyles.drawPreviewBackdrop(canvas, style.id, w, h, previewStrength, photo)
 
         // 2. Top bar with back chevron + style name and HOME | LOCK preview switcher.
         val hdrBottom = DrawKit.drawHeader(
@@ -173,7 +175,7 @@ class StylePreviewScreen(
         val titleFm = textPaint.fontMetrics
         canvas.drawText(style.note, innerL, cy - titleFm.ascent, textPaint)
 
-        val badge = statusMessage ?: if (prefs.homeStyleId == style.id) "ACTIVE ON HOME" else "PREVIEW"
+        val badge = statusMessage ?: if ((photo == null || photo === PersonalWallpaper.active) && prefs.homeStyleId == style.id) "ACTIVE ON HOME" else "PREVIEW"
         Fonts.applyPixel(textPaint, Theme.sp(10f), Theme.dim, 0.1f)
         val badgeW = textPaint.measureText(badge)
         val badgeFm = textPaint.fontMetrics
@@ -218,7 +220,7 @@ class StylePreviewScreen(
         val lockW = availW * 0.44f
         val bothW = availW * 0.28f
 
-        val isHomeActive = prefs.homeStyleId == style.id && prefs.homeStyleStrength == previewStrength
+        val isHomeActive = (photo == null || photo === PersonalWallpaper.active) && prefs.homeStyleId == style.id && prefs.homeStyleStrength == previewStrength
         drawActionButton(
             canvas,
             RectF(innerL, cy, innerL + homeW, cy + btnH),
@@ -348,16 +350,15 @@ class StylePreviewScreen(
         hitZones.add(RectF(rect) to action)
     }
 
-    private fun saveHomeSelection() {
+    private fun saveHomeSelection(strength: Int) {
         prefs.homeStyleId = style.id
-        prefs.homeStyleStrength = previewStrength
+        prefs.homeStyleStrength = strength
         HomeStyles.clearCache()
         host.applyThemeAndRefresh()
     }
 
     private fun applyToHomeOnly() {
         if (applyingWallpaper) return
-        saveHomeSelection()
         applySystemWallpaper(
             whichFlags = WallpaperManager.FLAG_SYSTEM,
             successLabel = "HOME WALLPAPER UPDATED",
@@ -374,7 +375,6 @@ class StylePreviewScreen(
 
     private fun applyToBoth() {
         if (applyingWallpaper) return
-        saveHomeSelection()
         applySystemWallpaper(
             whichFlags = WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK,
             successLabel = "HOME + LOCK UPDATED",
@@ -389,17 +389,38 @@ class StylePreviewScreen(
         val dm = resources.displayMetrics
         val targetW = if (width > 0) width else dm.widthPixels
         val targetH = if (height > 0) height else dm.heightPixels
-        val chosenStyleId = style.id
         val chosenStrength = previewStrength
         val appCtx = context.applicationContext
 
+        if (whichFlags and WallpaperManager.FLAG_SYSTEM != 0) {
+            if (photo != null && photo !== PersonalWallpaper.active) {
+                PersonalWallpaper.save(appCtx, photo) { saved ->
+                    if (saved) {
+                        saveHomeSelection(chosenStrength)
+                        setWallpaper(whichFlags, successLabel, targetW, targetH, chosenStrength)
+                    } else {
+                        applyingWallpaper = false
+                        statusMessage = "COULD NOT SAVE PHOTO"
+                        invalidate()
+                    }
+                }
+                return
+            }
+            saveHomeSelection(chosenStrength)
+        }
+        setWallpaper(whichFlags, successLabel, targetW, targetH, chosenStrength)
+    }
+
+    private fun setWallpaper(whichFlags: Int, successLabel: String, targetW: Int, targetH: Int, chosenStrength: Int) {
+        val appCtx = context.applicationContext
+        val chosenStyleId = style.id
         BgExecutor.execute {
             val resultMsg = try {
                 val wm = WallpaperManager.getInstance(appCtx)
                 if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) {
                     "WALLPAPER RESTRICTED"
                 } else {
-                    val bmp = HomeStyles.renderWallpaperBitmap(chosenStyleId, targetW, targetH, chosenStrength)
+                    val bmp = HomeStyles.renderWallpaperBitmap(chosenStyleId, targetW, targetH, chosenStrength, photo)
                     val id = try {
                         wm.setBitmap(bmp, null, true, whichFlags)
                     } finally {

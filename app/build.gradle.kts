@@ -16,8 +16,8 @@ android {
         applicationId = "com.retro.launcher"
         minSdk = 34
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 7
+        versionName = "1.4.0"
 
         ndk {
             abiFilters += "arm64-v8a"

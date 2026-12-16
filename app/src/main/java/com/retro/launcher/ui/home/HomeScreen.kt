@@ -1,5 +1,6 @@
 package com.retro.launcher.ui.home
 
+import com.retro.launcher.core.PersonalWallpaper
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -106,7 +107,7 @@ class HomeScreen(
     private var bottomInset = 0
     private var dateStr: String = ""
     private var tempStr: String = ""
-    @Volatile
+    @Volatile private var folderGeneration = 0
     private var folders: List<AppFolder> = emptyList()
     private var totalDrawerAppsCount: Int = 0
     private var activeWidgets: List<WidgetPlacement> = emptyList()
@@ -346,12 +347,15 @@ class HomeScreen(
         invalidate()
 
         // Build App Library folders & prewarm monochrome logos asynchronously so swiping never hitches
+        val generation = ++folderGeneration
         if (hasFoldersPage()) {
             BgExecutor.execute {
+                if (generation != folderGeneration) return@execute
                 val built = AppFolders.build(context, drawerVisible, prefs)
-                folders = built
-                val (bigPx, miniPx) = computeFolderIconSizes()
-                MonochromeLogos.prewarmFolders(context, built, appRepo, bigPx, miniPx) {
+                BgExecutor.postMain {
+                    if (generation != folderGeneration || !hasFoldersPage()) return@postMain
+                    folders = built
+                    prewarmVisibleFolders()
                     invalidate()
                 }
             }
@@ -362,7 +366,7 @@ class HomeScreen(
 
     private fun prewarmVisibleFolders() {
         val current = folders
-        if (current.isEmpty() || !hasFoldersPage()) return
+        if (current.isEmpty() || !hasFoldersPage() || prefs.appLibraryLogoStyle != FolderLogoStyle.FADED_MONO) return
         val (bigPx, miniPx) = computeFolderIconSizes()
         MonochromeLogos.prewarmFolders(context, current, appRepo, bigPx, miniPx) {
             invalidate()
@@ -433,7 +437,10 @@ class HomeScreen(
         if (w <= 0f || h <= 0f) return
 
         canvas.drawRect(0f, 0f, w, h, Theme.bgPaint)
-        HomeStyles.getBackdropBitmap(prefs.homeStyleId, width, height, prefs.homeStyleStrength)?.let {
+        val styleId = prefs.homeStyleId
+        if (styleId == PersonalWallpaper.style.id) {
+            PersonalWallpaper.active?.let { PersonalWallpaper.draw(canvas, it, w, h, prefs.homeStyleStrength) }
+        } else HomeStyles.getBackdropBitmap(styleId, width, height, prefs.homeStyleStrength)?.let {
             canvas.drawBitmap(it, 0f, 0f, null)
         }
 
@@ -455,7 +462,7 @@ class HomeScreen(
             val searchH = Theme.dp(42f)
             val searchTop = anchorBotY - searchH
             searchRect.set(margin, searchTop, w - margin, anchorBotY)
-            RetroHomeRenderer.drawRetroSearchBar(canvas, searchRect, Theme.homeDesign, totalDrawerAppsCount, textPaint, drawPaint)
+            RetroHomeRenderer.drawRetroSearchBar(canvas, searchRect, Theme.homeDesign.chrome, totalDrawerAppsCount, textPaint, drawPaint)
             anchorBotY = searchTop - Theme.dp(10f)
         } else {
             searchRect.setEmpty()
@@ -747,12 +754,24 @@ class HomeScreen(
 
         var cursorY: Float
         if (pageIdx == 0) {
-            val ruleY = RetroHomeRenderer.drawHomeHeader(
+            val standalone = design.usesSignatureHeader
+            val ruleY = if (standalone) {
+                if (recordHits) {
+                    infoCellRects.clear()
+                    tempRect.setEmpty()
+                    hintRect.setEmpty()
+                }
+                val headerEnd = SignatureHome.header(canvas, design, margin, contentTop, contentW, if (recordHits) settingsRect else null)
+                if (design == HomeDesign.DIAL && appItems.isEmpty()) {
+                    SignatureHome.dial(canvas, w / 2, headerEnd + Theme.dp(90f), contentW)
+                    headerEnd + Theme.dp(175f)
+                } else headerEnd
+            } else RetroHomeRenderer.drawHomeHeader(
                 canvas = canvas,
                 w = w,
                 margin = margin,
                 headerTop = contentTop,
-                design = design,
+                design = design.chrome,
                 dateStr = dateStr,
                 weatherShort = weather.formattedShortTemp(prefs.weatherTempC),
                 weatherFull = tempStr,
@@ -766,10 +785,10 @@ class HomeScreen(
                 tempRectOut = if (recordHits) tempRect else null,
             )
 
-            val metricItems = cells.map { HomeMetricRenderItem(it.caption(), it.value(), it.pageCount(), it.currentPage()) }
-            val missingSteps = !steps.hasAnyStepAccess()
-            val missingHealth = !healthData.hasAllMainPermissions()
-            val missingUsage = !screenTime.hasAccess()
+            val metricItems = if (standalone) emptyList() else cells.map { HomeMetricRenderItem(it.caption(), it.value(), it.pageCount(), it.currentPage()) }
+            val missingSteps = !standalone && !steps.hasAnyStepAccess()
+            val missingHealth = !standalone && !healthData.hasAllMainPermissions()
+            val missingUsage = !standalone && !screenTime.hasAccess()
             val hint = if (missingSteps || missingHealth || missingUsage) {
                 when {
                     missingSteps && missingUsage -> "Tap -- above to allow steps, health & usage access"
@@ -942,12 +961,12 @@ class HomeScreen(
                 cursorY = hudBot + hintExtra
             } else {
                 val boxTop = (ruleY + Theme.borderPx + Theme.dp(11f)).roundToInt().toFloat()
-                val boxBot = RetroHomeRenderer.drawHorizontalInfoStrip(
+                val boxBot = if (standalone) ruleY else RetroHomeRenderer.drawHorizontalInfoStrip(
                     canvas = canvas,
                     margin = margin,
                     contentW = contentW,
                     boxTop = boxTop,
-                    design = design,
+                    design = design.chrome,
                     cells = metricItems,
                     textPaint = textPaint,
                     drawPaint = drawPaint,
@@ -1295,12 +1314,15 @@ class HomeScreen(
         val bigIconPx = (quadSz * 0.72f).roundToInt().coerceAtLeast(16)
         val miniIconPx = ((quadSz - Theme.dp(3f)) * 0.44f).roundToInt().coerceAtLeast(10)
 
+        val scroll = pageScrollY[foldersPageIdx()]
         for (i in folders.indices) {
             val col = i % cols
             val row = i / cols
             val cx = margin + col * (cardW + colGap)
             val bx = (cx + (cardW - boxSz) * 0.5f).roundToInt().toFloat()
             val by = (y + row * rowPitch).roundToInt().toFloat()
+            if (by + rowPitch < scroll) continue
+            if (by > scroll + pageClipBottomY) break
 
             subtlePaint.style = Paint.Style.FILL
             subtlePaint.color = Theme.dim
@@ -1652,7 +1674,7 @@ class HomeScreen(
                         removeCallbacks(clearDrawToastRunnable)
                         invalidate()
                         return true
-                    } else if (totPages > 1 && abs(dxDown) > touchSlop * 0.75f && abs(dxDown) > abs(dyDown) && downY < pageClipBottomY) {
+                    } else if (!downInEmptyDrawPad && totPages > 1 && abs(dxDown) > touchSlop * 0.75f && abs(dxDown) > abs(dyDown) && downY < pageClipBottomY) {
                         dragAxis = DragAxis.HORIZ_PAGE
                     } else if (abs(dyDown) > touchSlop) {
                         dragAxis = DragAxis.VERT

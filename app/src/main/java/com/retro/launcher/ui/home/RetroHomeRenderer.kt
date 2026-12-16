@@ -4,9 +4,11 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import com.retro.launcher.core.Fonts
+import com.retro.launcher.core.AppGrid
 import com.retro.launcher.core.HomeDesign
 import com.retro.launcher.core.Icons
 import com.retro.launcher.core.TempUnit
@@ -53,6 +55,7 @@ object RetroHomeRenderer {
         val totalHeight: Float,
         val framePadV: Float,
         val tagSlots: List<TagSlot> = emptyList(),
+        val variableGrid: Boolean = false,
     )
 
     fun measureAppsBlock(
@@ -67,6 +70,14 @@ object RetroHomeRenderer {
     ): BlockMetrics {
         if (appCount <= 0) return BlockMetrics(1, 0f, 0f, 0f)
         return when (design) {
+            HomeDesign.CINEMA, HomeDesign.SAIL, HomeDesign.GROOVE, HomeDesign.PAPERFOLD,
+            HomeDesign.PRISM, HomeDesign.VERSE, HomeDesign.GARDEN, HomeDesign.LUNAR,
+            HomeDesign.TRAIL, HomeDesign.PULSE,
+            HomeDesign.POSTER, HomeDesign.DIAL, HomeDesign.ALMANAC,
+            HomeDesign.MOSAIC, HomeDesign.HONEYCOMB, HomeDesign.HEADLINERS,
+            HomeDesign.TICKETS, HomeDesign.FILES, HomeDesign.TIMELINE -> BlockMetrics(
+                1, 0f, Theme.dp(AppGrid.height(design, appCount)), 0f, variableGrid = true,
+            )
             HomeDesign.ORGANIZER -> {
                 val cols = 4
                 val rows = ceil(appCount / cols.toFloat()).toInt().coerceAtLeast(1)
@@ -974,6 +985,205 @@ object RetroHomeRenderer {
         )
     }
 
+    private fun drawGridApp(
+        canvas: Canvas, design: HomeDesign, app: HomeAppRenderItem, index: Int, count: Int, slot: RectF,
+        text: TextPaint, paint: Paint, bitmap: Paint,
+    ) {
+        val gap = Theme.dp(2.5f)
+        val l = slot.left + gap
+        val r = slot.right - gap
+        val t = slot.top + gap
+        val b = slot.bottom - gap
+        val cx = slot.centerX()
+        val cy = slot.centerY()
+        val w = r - l
+        val h = b - t
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = Theme.borderPx
+        paint.color = Theme.dim
+
+        fun icon(x: Float, y: Float, dp: Float) {
+            val size = min(Theme.dp(dp), w * 0.78f).roundToInt().coerceAtLeast(1)
+            val image = Icons.getBitmap(app.packageName, app.label, app.iconOverrideId, size)
+            canvas.drawBitmap(image, (x - size / 2f).roundToInt().toFloat(), (y - size / 2f).roundToInt().toFloat(), bitmap)
+        }
+        fun label(x: Float, y: Float, width: Float, size: Float, align: Paint.Align = Paint.Align.CENTER) {
+            Fonts.applyMono(text, Theme.dp(size), Theme.homeLabel)
+            text.textAlign = align
+            val value = TextUtils.ellipsize(app.label, text, width.coerceAtLeast(1f), TextUtils.TruncateAt.END)
+            canvas.drawText(value.toString(), x, y - (text.ascent() + text.descent()) / 2f, text)
+            text.textAlign = Paint.Align.LEFT
+        }
+
+        when (design) {
+            HomeDesign.CINEMA -> {
+                canvas.drawRect(l, t, r, b, paint)
+                for (i in 0..4) {
+                    val x = l + w * (0.06f + i * 0.19f)
+                    canvas.drawRect(x, t + gap, x + w * 0.12f, t + 2 * gap, Theme.dimPaint)
+                    canvas.drawRect(x, b - 2 * gap, x + w * 0.12f, b - gap, Theme.dimPaint)
+                }
+                icon(cx, cy - Theme.dp(7f), 26f)
+                label(cx, b - Theme.dp(15f), w - gap * 2, 10f)
+            }
+            HomeDesign.SAIL, HomeDesign.LUNAR, HomeDesign.TRAIL -> {
+                icon(cx, cy - Theme.dp(8f), 25f)
+                label(cx, b - Theme.dp(11f), w, 9.5f)
+                if (design == HomeDesign.SAIL) {
+                    canvas.drawArc(l + gap, b - Theme.dp(9f), r - gap, b, 20f, 140f, false, paint)
+                } else if (design == HomeDesign.TRAIL) {
+                    canvas.drawCircle(cx, b, gap, Theme.dimPaint)
+                    if (index % 5 != 4 && index + 1 < count) {
+                        val rise = if (index / 5 % 2 == 0) 11f else -11f
+                        canvas.drawLine(cx, b, cx + slot.width(), b + Theme.dp(rise), paint)
+                    }
+                } else {
+                    canvas.drawArc(cx - Theme.dp(19f), cy - Theme.dp(27f), cx + Theme.dp(19f),
+                        cy + Theme.dp(11f), 145f, 250f, false, paint)
+                }
+            }
+            HomeDesign.GROOVE -> {
+                canvas.drawCircle(l + Theme.dp(16f), cy, Theme.dp(15f), paint)
+                icon(l + Theme.dp(16f), cy, 16f)
+                label(l + Theme.dp(38f), cy, w - Theme.dp(41f), 11.5f, Paint.Align.LEFT)
+                canvas.drawRect(l, b, r, b + 1, Theme.dimPaint)
+            }
+            HomeDesign.PAPERFOLD -> {
+                val d = Theme.dp(12f)
+                canvas.drawPath(Path().apply {
+                    moveTo(l, t); lineTo(r - d, t); lineTo(r, t + d); lineTo(r, b); lineTo(l, b); close()
+                    moveTo(r - d, t); lineTo(r - d, t + d); lineTo(r, t + d)
+                }, paint)
+                icon(l + Theme.dp(19f), cy, 21f)
+                label(l + Theme.dp(37f), cy, w - Theme.dp(45f), 11f, Paint.Align.LEFT)
+            }
+            HomeDesign.PRISM -> {
+                val y = cy - Theme.dp(7f)
+                canvas.save()
+                canvas.rotate(45f, cx, y)
+                val d = Theme.dp(15f)
+                canvas.drawRect(cx - d, y - d, cx + d, y + d, paint)
+                canvas.restore()
+                icon(cx, y, 18f)
+                label(cx, b - gap, w, 9f)
+            }
+            HomeDesign.VERSE -> {
+                val large = index < 4
+                Fonts.applyMono(text, Theme.dp(if (large) 23f else 13f), if (large) Theme.fg else Theme.dim)
+                text.typeface = Typeface.SERIF
+                text.textAlign = Paint.Align.LEFT
+                val name = TextUtils.ellipsize(app.label, text, w - gap, TextUtils.TruncateAt.END)
+                canvas.drawText(name.toString(), l, cy - (text.ascent() + text.descent()) / 2, text)
+                if (large) canvas.drawRect(l, b, r - gap, b + 1, Theme.dimPaint)
+            }
+            HomeDesign.GARDEN -> {
+                val inset = w * 0.09f
+                val radius = min(w * 0.41f, h * 0.46f)
+                canvas.drawPath(Path().apply {
+                    moveTo(l + inset, b); lineTo(l + inset, t + radius)
+                    arcTo(RectF(l + inset, t, r - inset, t + 2 * radius), 180f, 180f)
+                    lineTo(r - inset, b); close()
+                }, paint)
+                icon(cx, cy - gap, 26f)
+                label(cx, b - Theme.dp(12f), w - 2 * inset - gap, 9f)
+            }
+            HomeDesign.PULSE -> {
+                canvas.drawRoundRect(l, t, r, b, gap, gap, paint)
+                canvas.drawRect(l + gap, t + gap, l + 4 * gap, t + 2 * gap, if (index % 4 == 0) Theme.fgPaint else Theme.dimPaint)
+                icon(cx, cy - Theme.dp(5f), 23f)
+                label(cx, b - Theme.dp(9f), w - 2 * gap, 9f)
+            }
+            HomeDesign.POSTER, HomeDesign.ALMANAC -> {
+                val poster = design == HomeDesign.POSTER
+                val start = l + Theme.dp(if (poster) 21f else 32f)
+                if (poster) {
+                    Fonts.applyMono(text, Theme.dp(9f), Theme.dim)
+                    text.textAlign = Paint.Align.LEFT
+                    canvas.drawText((index + 1).toString().padStart(2, '0'), l, cy, text)
+                } else {
+                    icon(l + Theme.dp(12f), cy, 20f)
+                    canvas.drawRect(l, b, r - gap, b + Theme.dp(0.45f), Theme.dimPaint)
+                }
+                Fonts.applyMono(text, Theme.dp(if (poster) 20f else 16f), Theme.fg)
+                text.typeface = if (poster) Typeface.DEFAULT_BOLD else Typeface.SERIF
+                text.textAlign = Paint.Align.LEFT
+                val name = TextUtils.ellipsize(app.label, text, (r - start - gap).coerceAtLeast(1f), TextUtils.TruncateAt.END)
+                canvas.drawText(name.toString(), start, cy - (text.ascent() + text.descent()) / 2, text)
+            }
+            HomeDesign.DIAL -> {
+                icon(cx, cy - Theme.dp(7f), if (index < 8) 28f else 23f)
+                label(cx, b - Theme.dp(8f), w, 9.5f)
+            }
+            HomeDesign.MOSAIC -> {
+                val big = slot.height() > Theme.dp(90f)
+                canvas.drawRect(l, t, r, b, if (big) Theme.fgStrokePaint else paint)
+                if (big) {
+                    val d = Theme.dp(5f)
+                    canvas.drawRect(l, t, l + 3 * d, t + d, Theme.fgPaint)
+                    canvas.drawRect(r - 3 * d, b - d, r, b, Theme.fgPaint)
+                }
+                icon(cx, cy - Theme.dp(if (big) 10f else 7f), if (big) 43f else 24f)
+                label(cx, b - Theme.dp(if (big) 21f else 10f), w - 2 * gap, if (big) 13f else 9.5f)
+            }
+            HomeDesign.HONEYCOMB -> {
+                val radius = min(w / 2f, Theme.dp(23f))
+                val y = t + radius
+                val half = radius / 2f
+                val arm = radius * 0.866f
+                val path = Path().apply {
+                    moveTo(cx, y - radius); lineTo(cx + arm, y - half); lineTo(cx + arm, y + half)
+                    lineTo(cx, y + radius); lineTo(cx - arm, y + half); lineTo(cx - arm, y - half); close()
+                }
+                canvas.drawPath(path, paint)
+                icon(cx, y, 22f)
+                label(cx, b - Theme.dp(6f), w, 9f)
+            }
+            HomeDesign.HEADLINERS -> {
+                if (index < 3) {
+                    canvas.drawRoundRect(l, t, r, b, Theme.dp(9f), Theme.dp(9f), paint)
+                    canvas.drawRect(cx - w * 0.12f, t, cx + w * 0.12f, t + Theme.dp(3f), Theme.fgPaint)
+                    icon(cx, cy - Theme.dp(8f), 37f)
+                    label(cx, b - Theme.dp(15f), w - 2 * gap, 11f)
+                } else {
+                    icon(cx, cy - Theme.dp(7f), 23f)
+                    label(cx, b - Theme.dp(8f), w, 9f)
+                }
+            }
+            HomeDesign.TICKETS -> {
+                val split = l + min(Theme.dp(40f), w * 0.31f)
+                canvas.drawRect(l, t, r, b, paint)
+                DrawKit.drawDottedVLine(canvas, split, t, b, Theme.dottedStep, Theme.dimPaint)
+                for (y in floatArrayOf(t, b)) canvas.drawCircle(split, y, Theme.dp(3.2f), Theme.bgPaint)
+                icon((l + split) / 2, cy, 21f)
+                val x = split + Theme.dp(7f)
+                Fonts.applyMono(text, Theme.dp(8f), Theme.dim)
+                canvas.drawText("NO. " + (index + 1).toString().padStart(2, '0'), x, cy - Theme.dp(4f), text)
+                label(x, cy + Theme.dp(7f), r - x - gap, 11f, Paint.Align.LEFT)
+            }
+            HomeDesign.FILES -> {
+                val tab = Theme.dp(10f)
+                canvas.drawRect(l, t + tab, r, b, paint)
+                canvas.drawRect(l, t, l + w * 0.43f, t + tab, Theme.fgPaint)
+                Fonts.applyMono(text, Theme.dp(8f), Theme.ink)
+                canvas.drawText((index + 1).toString().padStart(2, '0'), l + gap, t + tab - Theme.dp(2f), text)
+                label(cx, cy + tab / 2, w - 3 * gap, 11f)
+            }
+            HomeDesign.TIMELINE -> {
+                val leftSide = index % 2 == 0
+                val axis = if (leftSide) slot.right else slot.left
+                val dir = if (leftSide) -1f else 1f
+                val x = axis + dir * Theme.dp(26f)
+                canvas.drawLine(axis, cy, axis + dir * Theme.dp(10f), cy, paint)
+                canvas.drawCircle(axis, cy, Theme.dp(3f), Theme.fgPaint)
+                icon(x, cy, 23f)
+                label(x + dir * Theme.dp(18f), cy, w - Theme.dp(44f), 11f,
+                    if (leftSide) Paint.Align.RIGHT else Paint.Align.LEFT)
+            }
+            else -> error("Unexpected grid $design")
+        }
+        paint.style = Paint.Style.FILL
+    }
+
     fun drawAppsBlock(
         canvas: Canvas,
         left: Float,
@@ -1046,8 +1256,29 @@ object RetroHomeRenderer {
             return appsTop + metrics.totalHeight
         }
 
+        if (design == HomeDesign.DIAL) {
+            SignatureHome.dial(canvas, innerL + innerW / 2f, gridTop + Theme.dp(146f), innerW)
+            if (apps.size > 8) {
+                val divider = gridTop + Theme.dp(300f)
+                canvas.drawRect(innerL, divider, innerL + innerW, divider + Theme.dp(0.7f), Theme.dimPaint)
+            }
+        }
+        if (design == HomeDesign.TIMELINE) {
+            val axis = innerL + innerW / 2f
+            canvas.drawLine(axis, gridTop, axis, gridTop + metrics.totalHeight, Theme.fgStrokePaint)
+        }
         for (i in apps.indices) {
             val app = apps[i]
+            if (metrics.variableGrid) {
+                val cell = AppGrid.slot(design, i, apps.size)
+                val x = innerL + innerW * cell.left
+                val y = gridTop + Theme.dp(cell.top)
+                val bounds = RectF(x, y, x + innerW * cell.width, y + Theme.dp(cell.height))
+                onRecordAppHit?.invoke(bounds, i)
+                if (editMode && i == draggingAppIdx) canvas.drawRect(bounds, Theme.fgStrokePaint)
+                else drawGridApp(canvas, design, app, i, apps.size, bounds, textPaint, drawPaint, bitmapPaint)
+                continue
+            }
             val r = i / cols
             val c = i % cols
             val colGap = when (design) {
@@ -1392,7 +1623,7 @@ object RetroHomeRenderer {
                     textPaint.textAlign = Paint.Align.LEFT
                 }
 
-                HomeDesign.ORGANIZER, HomeDesign.CRT_BEZEL, HomeDesign.BOTTOM_HUD -> {
+                else -> {
                     val iconSz = Theme.homeIconSize
                     val labelMaxW = cellW - Theme.dp(6f)
                     val cx = cellLeft + cellW * 0.5f
@@ -1491,6 +1722,12 @@ object RetroHomeRenderer {
                 canvas.drawRect(r.left, r.bottom - Theme.borderPx * 1.1f, r.right, r.bottom, Theme.fgPaint)
                 canvas.drawRect(r.left, r.top, r.left + Theme.dp(34f), r.top + Theme.dp(3f), Theme.fillPaint)
             }
+            HomeDesign.CINEMA, HomeDesign.SAIL, HomeDesign.GROOVE, HomeDesign.PAPERFOLD,
+            HomeDesign.PRISM, HomeDesign.VERSE, HomeDesign.GARDEN, HomeDesign.LUNAR,
+            HomeDesign.TRAIL, HomeDesign.PULSE,
+            HomeDesign.POSTER, HomeDesign.DIAL, HomeDesign.ALMANAC,
+            HomeDesign.MOSAIC, HomeDesign.HONEYCOMB, HomeDesign.HEADLINERS,
+            HomeDesign.TICKETS, HomeDesign.FILES, HomeDesign.TIMELINE,
             HomeDesign.TERMINAL, HomeDesign.ORGANIZER -> {
                 DrawKit.drawCrispBorder(canvas, r.left, r.top, r.right, r.bottom, Theme.borderPx, Theme.fgStrokePaint)
             }

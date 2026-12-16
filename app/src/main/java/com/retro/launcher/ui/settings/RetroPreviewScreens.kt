@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import com.retro.launcher.core.DrawGestureRecognizer
 import com.retro.launcher.core.Fonts
+import com.retro.launcher.core.AppGrid
 import com.retro.launcher.core.HomeDesign
 import com.retro.launcher.core.HomeStyles
 import com.retro.launcher.core.IconStyle
@@ -22,6 +23,7 @@ import com.retro.launcher.data.AppRepo
 import com.retro.launcher.ui.DrawKit
 import com.retro.launcher.ui.LauncherHost
 import com.retro.launcher.ui.Screen
+import com.retro.launcher.ui.home.SignatureHome
 import com.retro.launcher.ui.home.HomeAppRenderItem
 import com.retro.launcher.ui.home.HomeLayoutMath
 import com.retro.launcher.ui.home.HomeMetricRenderItem
@@ -59,10 +61,32 @@ object RetroPreviewThumbnails {
         val w = (r - l).coerceAtLeast(10f)
         val h = (b - t).coerceAtLeast(12f)
 
+        if (design.usesSignatureHeader) {
+            paint.color = Theme.fg
+            if (design == HomeDesign.DIAL) {
+                canvas.drawCircle(rect.centerX(), t + h * 0.39f, w * 0.19f, paint)
+                for (i in 0..7) {
+                    val cell = AppGrid.slot(design, i, 8)
+                    canvas.drawCircle(l + w * (cell.left + cell.width / 2), t + h * (cell.top + 30) / 375f, w * 0.055f, paint)
+                }
+                return
+            }
+            if (design.isStudio) {
+                canvas.save()
+                canvas.translate(l, t)
+                val scale = w / Theme.dp(350f)
+                canvas.scale(scale, scale)
+                SignatureHome.header(canvas, design, 0f, 0f, Theme.dp(350f), null)
+                canvas.restore()
+            } else canvas.drawRect(l, t, l + w * 0.52f, t + h * 0.2f, paint)
+            if (design == HomeDesign.ALMANAC) {
+                repeat(9) { i -> canvas.drawCircle(l + w * (0.64f + i % 3 * 0.14f), t + h * (0.04f + i / 3 * 0.08f), w * 0.04f, paint) }
+            }
+        }
         // Header strip
         val hdrH = h * 0.14f
         paint.color = Theme.fg
-        when (design) {
+        if (!design.usesSignatureHeader) when (design) {
             HomeDesign.SPLIT_DECK -> canvas.drawRect(l, t, r, t + hdrH, paint)
             HomeDesign.TEXT_ONLY -> {
                 paint.color = Theme.dim
@@ -183,7 +207,7 @@ object RetroPreviewThumbnails {
         val infoH = h * 0.22f
         val infoBot = infoTop + infoH
         paint.color = Theme.dim
-        when (design) {
+        if (!design.usesSignatureHeader) when (design) {
             HomeDesign.TEXT_ONLY -> {
                 canvas.drawRect(l, infoTop, r, infoTop + 1f, paint)
                 canvas.drawRect(l, infoBot - 1f, r, infoBot, paint)
@@ -269,6 +293,29 @@ object RetroPreviewThumbnails {
         paint.color = Theme.fg
 
         when (design) {
+            HomeDesign.CINEMA, HomeDesign.SAIL, HomeDesign.GROOVE, HomeDesign.PAPERFOLD,
+            HomeDesign.PRISM, HomeDesign.VERSE, HomeDesign.GARDEN, HomeDesign.LUNAR,
+            HomeDesign.TRAIL, HomeDesign.PULSE,
+            HomeDesign.POSTER, HomeDesign.ALMANAC,
+            HomeDesign.MOSAIC, HomeDesign.HONEYCOMB, HomeDesign.HEADLINERS,
+            HomeDesign.TICKETS, HomeDesign.FILES, HomeDesign.TIMELINE -> {
+                val count = if (design.isStudio) 10 else when (design) {
+                    HomeDesign.MOSAIC -> 5
+                    HomeDesign.HONEYCOMB -> 9
+                    HomeDesign.HEADLINERS -> 8
+                    HomeDesign.FILES -> 6
+                    else -> 4
+                }
+                val scaleY = appsH / AppGrid.height(design, count)
+                for (i in 0 until count) {
+                    val cell = AppGrid.slot(design, i, count)
+                    val x = l + w * cell.left
+                    val y = appsTop + cell.top * scaleY
+                    val gap = Theme.dp(0.7f)
+                    paint.color = if (i % 2 == 0) Theme.fg else Theme.dim
+                    canvas.drawRect(x + gap, y + gap, x + cell.width * w - gap, y + cell.height * scaleY - gap, paint)
+                }
+            }
             HomeDesign.TEXT_ONLY -> {
                 // Horizontal text lines, no icon squares
                 for (i in 0..2) {
@@ -737,15 +784,17 @@ class HomeLayoutPreviewScreen(
         val dateStr = SimpleDateFormat("EEE MMM d", Locale.US).format(Date())
         val searchH = Theme.dp(42f)
         val searchRect = RectF(margin, vh - Theme.dp(14f) - searchH, vw - margin, vh - Theme.dp(14f))
-        RetroHomeRenderer.drawRetroSearchBar(canvas, searchRect, design, appRepo.totalLaunchableCount().coerceAtLeast(42), textPaint, iconPaint)
+        RetroHomeRenderer.drawRetroSearchBar(canvas, searchRect, design.chrome, appRepo.totalLaunchableCount().coerceAtLeast(42), textPaint, iconPaint)
         val zoneBot = searchRect.top - Theme.dp(16f)
 
-        val ruleY = RetroHomeRenderer.drawHomeHeader(
+        val ruleY = if (design.usesSignatureHeader) {
+            SignatureHome.header(canvas, design, margin, Theme.dp(14f), contentW, null)
+        } else RetroHomeRenderer.drawHomeHeader(
             canvas = canvas,
             w = vw,
             margin = margin,
             headerTop = Theme.dp(14f),
-            design = design,
+            design = design.chrome,
             dateStr = dateStr,
             weatherShort = "27°",
             weatherFull = "27°C / 80°F",
@@ -799,7 +848,7 @@ class HomeLayoutPreviewScreen(
             RetroHomeRenderer.drawBottomHudTelemetry(canvas, margin, contentW, layout[3], dateStr, "27°", mockMetrics, textPaint, iconPaint, null)
         } else {
             val boxTop = (ruleY + Theme.borderPx + Theme.dp(11f)).roundToInt().toFloat()
-            val boxBot = RetroHomeRenderer.drawHorizontalInfoStrip(canvas, margin, contentW, boxTop, design, mockMetrics, textPaint, iconPaint, null)
+            val boxBot = if (design.usesSignatureHeader) ruleY else RetroHomeRenderer.drawHorizontalInfoStrip(canvas, margin, contentW, boxTop, design.chrome, mockMetrics, textPaint, iconPaint, null)
             val zoneTop = boxBot + Theme.dp(16f)
             val availH = (zoneBot - zoneTop).coerceAtLeast(Theme.homeRowPitch)
             val appMetrics = RetroHomeRenderer.measureAppsBlock(design, renderApps.size, availH, hasWidgets = true, isSplitSide = false, apps = renderApps, blockW = contentW, textPaint = textPaint)

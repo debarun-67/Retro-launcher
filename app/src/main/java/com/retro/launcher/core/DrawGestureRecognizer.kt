@@ -117,6 +117,18 @@ object DrawGestureRecognizer {
         customEncodedTemplates: Map<String, String>,
     ): Boolean {
         if (strokes.isEmpty()) return false
+        // Give a partially drawn custom sign time to finish without delaying unrelated signs.
+        val input by lazy { normalizeAndResampleStrokes(strokes) }
+        for ((key, encoded) in customEncodedTemplates) {
+            if (key !in activeKeys) continue
+            for (instance in decodeInstanceList(encoded)) {
+                if (instance.count { it == '|' } < strokes.size) continue
+                val saved = decodeStrokes(instance)
+                if (saved.size <= strokes.size) continue
+                val prefix = normalizeAndResampleStrokes(saved.take(strokes.size))
+                if (chamferDistance(input, prefix) <= 0.11f) return true
+            }
+        }
         if (strokes.size >= 3) return false
         val first = strokes[0]
         if (strokes.size == 1 && mightBeStemPrefix(first)) return true
@@ -124,7 +136,7 @@ object DrawGestureRecognizer {
         if (strokes.size == 2 && mightBeStemPrefix(first) && mightBeStemPrefix(strokes[1])) return true
         val quick = recognize(strokes, activeKeys, customEncodedTemplates)
         // If not yet confidently recognized into an active shortcut, give user grace time to add/extend strokes
-        return quick == null || quick.letter !in activeKeys || quick.confidence < 0.74f
+        return quick == null || quick.letter !in activeKeys || quick.confidence < 0.85f
     }
 
     /** Encodes/decodes multiple handwriting variations saved for one shortcut key. */
@@ -152,7 +164,8 @@ object DrawGestureRecognizer {
      */
     fun recognize(
         strokes: List<List<StrokePt>>,
-        activeLetters: Set<String> = emptySet(),
+        // Keep the public call signature. Assignments must never bias recognition.
+        @Suppress("UNUSED_PARAMETER") activeLetters: Set<String> = emptySet(),
         customEncodedTemplates: Map<String, String> = emptyMap(),
     ): MatchResult? {
         val cleaned = strokes.filter { it.size >= 2 }
@@ -161,20 +174,8 @@ object DrawGestureRecognizer {
         val combined = ArrayList<StrokePt>()
         for (s in cleaned) combined.addAll(s)
 
-        val (norm, aspectRatio, boxDiag) = normalizeWithBounds(combined)
-        if (boxDiag < 16f) return null
-
-        // 1. Direct vertical stem -> 'I'
-        val pathLen = polylineLength(combined)
-        val directSpan = hypot(combined.last().x - combined.first().x, combined.last().y - combined.first().y)
-        if (cleaned.size == 1 && aspectRatio < 0.29f && directSpan > pathLen * 0.76f) {
-            return MatchResult("I", 0.94f)
-        }
-
-        // 2. Dotted lowercase 'i' (vertical stem + compact dot at top or bottom, 2 strokes, tall & narrow)
-        if (cleaned.size == 2 && aspectRatio < 0.38f && isDottedLowercaseI(cleaned)) {
-            return MatchResult("I", 0.93f)
-        }
+        val (_, aspectRatio, boxDiag) = normalizeWithBounds(combined)
+        if (boxDiag < 32f || cleaned.size > RESAMPLE_N / 2) return null
 
         val normPts = normalizeAndResampleStrokes(cleaned)
         val userReversed = normPts.asReversed()
@@ -194,65 +195,83 @@ object DrawGestureRecognizer {
             if (prev == null || dist < prev) bestScoreByLetter[letter] = dist
         }
 
+        // Closed shapes have no natural starting point. Compare their outlines
+        // only when both paths close and have comparable lengths.
+        fun shapeDistance(template: List<StrokePt>, multiStroke: Boolean): Float {
+            val ordered = min(directedDistance(normPts, template), directedDistance(userReversed, template))
+            if (multiStroke) return min(ordered, chamferDistance(normPts, template))
+            val gap = hypot(template.first().x - template.last().x, template.first().y - template.last().y)
+            val lengthRatio = normPathLen / polylineLength(template).coerceAtLeast(0.001f)
+            if (lengthRatio !in 0.72f..1.35f) return ordered
+            if (endGap <= 0.18f && gap <= 0.18f) return min(ordered, chamferDistance(normPts, template))
+            // Allow corners to fall at slightly different positions along an open path.
+            if (ordered > 0.19f) return ordered
+            return min(ordered, ordered * 0.55f + chamferDistance(normPts, template) * 0.45f)
+        }
+
         // 3. Score ALL user-recorded custom shape instances (multiple instances per key)
         for ((rawKey, encodedList) in customEncodedTemplates) {
             val key = rawKey.trim().uppercase()
             if (key.isEmpty()) continue
             for (encoded in decodeInstanceList(encodedList)) {
                 val customStrokes = decodeStrokes(encoded)
-                if (customStrokes.isEmpty()) continue
+                if (customStrokes.size != cleaned.size) continue
                 val cPts = normalizeAndResampleStrokes(customStrokes)
-                var d = min(directedDistance(normPts, cPts), directedDistance(userReversed, cPts))
-                if (cleaned.size >= 2 || customStrokes.size >= 2) {
-                    d = min(d, chamferDistance(normPts, cPts))
-                }
-                recordCandidate(key, d * 0.50f)
+                recordCandidate(key, shapeDistance(cPts, cleaned.size > 1))
             }
         }
 
+        // A faithful recording can deliberately override a built-in letter. Competing
+        // recordings still have to be distinguishable, even for assigned shortcuts.
+        val closestCustom = bestScoreByLetter.minByOrNull { it.value }
+        if (closestCustom != null && closestCustom.value <= 0.075f) {
+            return selectMatch(bestScoreByLetter)
+        }
+
+        // Compare stems against custom candidates too, so they cannot bypass rejection.
+        if (cleaned.size == 1 && aspectRatio < 0.15f) {
+            val span = hypot(combined.last().x - combined.first().x, combined.last().y - combined.first().y)
+            if (span > polylineLength(combined) * 0.94f && maxDev < 0.075f) {
+                recordCandidate("I", 0.026f)
+            }
+        }
+        if (cleaned.size == 2 && aspectRatio < 0.38f && isDottedLowercaseI(cleaned)) {
+            recordCandidate("I", 0.031f)
+        }
+
         // 4. Score built-in A-Z templates only if gesture is NOT a bare straight/bowed slash or dash
-        if (!isMonotonicSlashOrDash) {
+        if (!isMonotonicSlashOrDash && cleaned.size <= 4) {
             val upperRightLoop = hasUpperRightLoopBias(normPts)
             val wValleys = hasWValleyProfile(normPts) && revY >= 2 && normPathLen >= 1.65f
             val mPeaks = hasMPeakProfile(normPts) && revY >= 2 && normPathLen >= 1.65f
             for (tpl in builtInTemplates) {
-                var d = min(
-                    directedDistance(normPts, tpl.resampled),
-                    directedDistance(userReversed, tpl.resampled),
-                )
-                if (cleaned.size >= 2) {
-                    val cloudD = chamferDistance(normPts, tpl.resampled)
-                    d = min(d, cloudD * 0.72f + d * 0.28f)
+                var d = shapeDistance(tpl.resampled, cleaned.size > 1 && (tpl.multiStrokeCloud || tpl.letter == "P"))
+                if (cleaned.size > 1 && !tpl.multiStrokeCloud && tpl.letter != "P") {
+                    d = min(d, chamferDistance(normPts, tpl.resampled) * 0.72f + d * 0.28f)
                 }
                 if (tpl.letter == "C" && endGap < 0.24f) d += 0.16f
                 if (tpl.letter == "O" && endGap > 0.36f) d += 0.18f
                 if (tpl.letter == "I" && upperRightLoop) d += 0.20f
-                if (tpl.letter == "W") {
-                    d = if (wValleys) max(0.018f, d - 0.05f) else d + 0.45f
-                }
+                if (tpl.letter == "W" && !wValleys) continue
                 if (tpl.letter == "M" && !mPeaks) d += 0.35f
-                if (tpl.letter == "P") {
-                    d = if (upperRightLoop) max(0.018f, d - 0.06f) else d + 0.20f
-                }
+                if (tpl.letter == "P" && !upperRightLoop) continue
                 if (cleaned.size == 1 && maxDev < 0.11f) d += 0.28f
                 recordCandidate(tpl.letter, d)
             }
         }
 
-        if (bestScoreByLetter.isEmpty()) return null
+        return selectMatch(bestScoreByLetter)
+    }
 
-        var bestLetter: String? = null
-        var bestDist = Float.MAX_VALUE
-        for ((letter, dist) in bestScoreByLetter) {
-            val effectiveDist = if (letter in activeLetters) dist * 0.88f else dist
-            if (effectiveDist < bestDist) {
-                bestDist = effectiveDist
-                bestLetter = letter
-            }
-        }
-        val winner = bestLetter ?: return null
-        val confidence = (1f - bestDist / 0.44f).coerceIn(0f, 1f)
-        return if (confidence >= 0.56f) MatchResult(winner, confidence) else null
+    // Distances are measured in fractions of the longest side of the drawing.
+    // Compare distinct keys so multiple examples of one sign never compete.
+    private fun selectMatch(scores: Map<String, Float>): MatchResult? {
+        val best = scores.minByOrNull { it.value } ?: return null
+        if (best.value > 0.11f) return null
+        if (scores.any { (key, distance) ->
+                key != best.key && distance - best.value < 0.022f
+            }) return null
+        return MatchResult(best.key, 1f - best.value / 0.44f)
     }
 
     private fun isDottedLowercaseI(strokes: List<List<StrokePt>>): Boolean {
@@ -263,12 +282,15 @@ object DrawGestureRecognizer {
         val stemSpanY = abs(stem.last().y - stem.first().y)
         val stemSpanX = abs(stem.last().x - stem.first().x)
         val dotSpan = polylineLength(dot)
-        if (stemSpanY < 24f || stemSpanX > stemSpanY * 0.40f) return false
+        if (stemSpanY < 24f || stemSpanX > stemSpanY * 0.16f || polylineLength(stem) > stemSpanY * 1.12f) return false
         // Dot should be compact compared to the vertical stem
-        if (dotSpan > stemSpanY * 0.45f) return false
+        if (dotSpan > stemSpanY * 0.20f) return false
         val dotCy = dot.sumOf { it.y.toDouble() }.toFloat() / dot.size
         val stemTop = min(stem.first().y, stem.last().y)
-        return dotCy < stemTop + stemSpanY * 0.35f
+        val dotCx = dot.sumOf { it.x.toDouble() }.toFloat() / dot.size
+        val top = stem.minBy { it.y }
+        return abs(dotCx - top.x) < stemSpanY * 0.16f &&
+            dotCy in (stemTop - stemSpanY * 0.55f)..(stemTop + stemSpanY * 0.05f)
     }
 
     private fun normalizeAndResampleStrokes(cleaned: List<List<StrokePt>>): List<StrokePt> {
@@ -288,14 +310,14 @@ object DrawGestureRecognizer {
             if (p.y < minY) minY = p.y
             if (p.y > maxY) maxY = p.y
         }
-        val bw = (maxX - minX).coerceAtLeast(1f)
-        val bh = (maxY - minY).coerceAtLeast(1f)
+        val bw = (maxX - minX).coerceAtLeast(0.0001f)
+        val bh = (maxY - minY).coerceAtLeast(0.0001f)
         val sc = max(bw, bh)
         val ox = (sc - bw) * 0.5f
         val oy = (sc - bh) * 0.5f
 
-        val lens = cleaned.map { polylineLength(it).coerceAtLeast(1f) }
-        val sumLen = lens.sum().coerceAtLeast(1f)
+        val lens = cleaned.map { polylineLength(it).coerceAtLeast(0.0001f) }
+        val sumLen = lens.sum().coerceAtLeast(0.0001f)
         val out = ArrayList<StrokePt>(RESAMPLE_N)
         var remaining = RESAMPLE_N
         for (i in cleaned.indices) {
@@ -326,8 +348,8 @@ object DrawGestureRecognizer {
             if (p.y < minY) minY = p.y
             if (p.y > maxY) maxY = p.y
         }
-        val bw = (maxX - minX).coerceAtLeast(1f)
-        val bh = (maxY - minY).coerceAtLeast(1f)
+        val bw = (maxX - minX).coerceAtLeast(0.0001f)
+        val bh = (maxY - minY).coerceAtLeast(0.0001f)
         val sc = max(bw, bh)
         val ox = (sc - bw) * 0.5f
         val oy = (sc - bh) * 0.5f
@@ -460,8 +482,8 @@ object DrawGestureRecognizer {
             if (p.y < minY) minY = p.y
             if (p.y > maxY) maxY = p.y
         }
-        val w = (maxX - minX).coerceAtLeast(1f)
-        val h = (maxY - minY).coerceAtLeast(1f)
+        val w = (maxX - minX).coerceAtLeast(0.0001f)
+        val h = (maxY - minY).coerceAtLeast(0.0001f)
         val scale = max(w, h)
         val offX = (scale - w) * 0.5f
         val offY = (scale - h) * 0.5f
@@ -593,7 +615,7 @@ object DrawGestureRecognizer {
         // G
         tpl("G", 0.82f, 0.20f, 0.48f, 0.06f, 0.15f, 0.25f, 0.12f, 0.68f, 0.48f, 0.94f, 0.85f, 0.78f, 0.85f, 0.52f, 0.52f, 0.52f),
         // H, J, K, L
-        tpl("H", 0.18f, 0.08f, 0.18f, 0.92f, 0.18f, 0.50f, 0.82f, 0.50f, 0.82f, 0.92f, cloud = true),
+        tpl("H", 0.18f, 0.08f, 0.18f, 0.92f, 0.18f, 0.50f, 0.82f, 0.50f, 0.82f, 0.08f, 0.82f, 0.92f, cloud = true),
         tpl("J", 0.75f, 0.08f, 0.75f, 0.72f, 0.55f, 0.92f, 0.25f, 0.85f, 0.18f, 0.65f),
         tpl("K", 0.20f, 0.08f, 0.20f, 0.92f, 0.20f, 0.52f, 0.82f, 0.10f, 0.24f, 0.52f, 0.84f, 0.92f, cloud = true),
         tpl("L", 0.20f, 0.08f, 0.20f, 0.90f, 0.88f, 0.90f, cloud = true),
@@ -609,6 +631,8 @@ object DrawGestureRecognizer {
         tpl("T", 0.10f, 0.10f, 0.90f, 0.10f, 0.50f, 0.10f, 0.50f, 0.92f, cloud = true),
         tpl("U", 0.15f, 0.10f, 0.18f, 0.74f, 0.50f, 0.92f, 0.82f, 0.74f, 0.85f, 0.10f),
         tpl("V", 0.10f, 0.10f, 0.50f, 0.90f, 0.90f, 0.10f),
+        // Trace back to the centre instead of connecting the ends of the two diagonals.
+        tpl("X", 0.12f, 0.10f, 0.88f, 0.90f, 0.50f, 0.50f, 0.88f, 0.10f, 0.12f, 0.90f, cloud = true),
         tpl("X", 0.12f, 0.10f, 0.88f, 0.90f, 0.88f, 0.10f, 0.12f, 0.90f, cloud = true),
         tpl("Y", 0.12f, 0.10f, 0.50f, 0.52f, 0.88f, 0.10f, 0.50f, 0.52f, 0.50f, 0.94f, cloud = true),
         tpl("Z", 0.10f, 0.12f, 0.90f, 0.12f, 0.10f, 0.88f, 0.90f, 0.88f),

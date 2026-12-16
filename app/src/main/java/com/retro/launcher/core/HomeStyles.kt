@@ -23,8 +23,28 @@ data class HomeStyleSpec(
  */
 object HomeStyles {
 
+    private val sceneIds = (ThemeCatalog.featuredThemes + ThemeCatalog.studioThemes).mapNotNull { it.pairedBackdropId }.toSet()
+
     val ALL: List<HomeStyleSpec> = listOf(
         HomeStyleSpec("plain", "Plain", "Clean solid background"),
+        HomeStyleSpec("shutter", "Aperture", "Six overlapping shutter blades"),
+        HomeStyleSpec("sailing", "Under Sail", "Two sails over rippling water"),
+        HomeStyleSpec("trumpet", "Brass Solo", "A jazz trumpet trailing notes"),
+        HomeStyleSpec("crane", "Paper Crane", "A folded bird in flight"),
+        HomeStyleSpec("gem", "Cut Crystal", "Faceted gemstone and glints"),
+        HomeStyleSpec("quill", "Feather", "A curling plume over a line of ink"),
+        HomeStyleSpec("sprig", "Botanical", "A pair of leafy branches"),
+        HomeStyleSpec("eclipse", "Umbra", "An eclipse with a radiating corona"),
+        HomeStyleSpec("camp", "Campsite", "A pitched tent and a campfire"),
+        HomeStyleSpec("tunnel", "Light Tunnel", "A twisting square vortex"),
+        HomeStyleSpec("saturn", "Ringed Planet", "A tilted ring system and tiny satellites"),
+        HomeStyleSpec("transit", "Metro Lines", "Interchanges on a schematic rail map"),
+        HomeStyleSpec("tide", "Tidal Lines", "Rolling waves beneath a setting sun"),
+        HomeStyleSpec("bloom", "Flower Press", "Layered petals on a curved stem"),
+        HomeStyleSpec("runway", "Night Landing", "Runway lights and a vanishing centre line"),
+        HomeStyleSpec("pine", "Pine Ridge", "A mountain pass framed by evergreens"),
+        HomeStyleSpec("arcade", "Sunlit Arches", "A colonnade of stepped arches"),
+        HomeStyleSpec("stereo", "Stereo Stack", "Twin speaker cones and a level meter"),
         HomeStyleSpec("grid", "Grid", "A striped sun over a floor of lines"),
         HomeStyleSpec("skyline", "Skyline", "A city at night"),
         HomeStyleSpec("hills", "Hills", "Rolling hills, low sun"),
@@ -51,7 +71,7 @@ object HomeStyles {
         HomeStyleSpec("terminal_grid", "Micro Grid", "Fine architectural ledger squares"),
     )
 
-    fun find(id: String?): HomeStyleSpec = ALL.firstOrNull { it.id == id } ?: ALL[0]
+    fun find(id: String?): HomeStyleSpec = if (id == PersonalWallpaper.style.id) PersonalWallpaper.style else ALL.firstOrNull { it.id == id } ?: ALL[0]
 
     private var cachedBitmap: Bitmap? = null
     private var cachedKey: String = ""
@@ -93,13 +113,14 @@ object HomeStyles {
     /**
      * Draws a full-screen preview of the active Theme background plus the selected style artwork.
      */
-    fun drawPreviewBackdrop(canvas: Canvas, styleId: String, w: Float, h: Float, strength: Int) {
+    fun drawPreviewBackdrop(canvas: Canvas, styleId: String, w: Float, h: Float, strength: Int, photo: Bitmap? = null) {
         val bgPaint = Paint().apply {
             style = Paint.Style.FILL
             color = Theme.bg
         }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
         if (styleId == "plain" || w <= 0f || h <= 0f) return
+        if (photo != null) return PersonalWallpaper.draw(canvas, photo, w, h, strength)
         val (lineColor, softColor) = backdropColors(strength)
         drawArtwork(canvas, styleId, RectF(0f, h * 0.18f, w, h), lineColor, softColor, isThumb = false)
     }
@@ -108,23 +129,23 @@ object HomeStyles {
      * Renders an opaque full-resolution wallpaper Bitmap suitable for Android's Lock Screen
      * (and Home wallpaper) using the current Theme palette and selected style strength.
      */
-    fun renderWallpaperBitmap(styleId: String, w: Int, h: Int, strength: Int): Bitmap {
+    fun renderWallpaperBitmap(styleId: String, w: Int, h: Int, strength: Int, photo: Bitmap? = null): Bitmap {
         val safeW = w.coerceAtLeast(320)
         val safeH = h.coerceAtLeast(480)
         val bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
-        drawPreviewBackdrop(Canvas(bmp), styleId, safeW.toFloat(), safeH.toFloat(), strength)
+        drawPreviewBackdrop(Canvas(bmp), styleId, safeW.toFloat(), safeH.toFloat(), strength, photo)
         return bmp
     }
 
-    fun drawThumbnail(canvas: Canvas, styleId: String, box: RectF, strokePx: Float) {
+    fun drawThumbnail(canvas: Canvas, styleId: String, box: RectF, strokePx: Float, palette: ThemeSpec? = null) {
         val fillPaint = Paint().apply {
             style = Paint.Style.FILL
-            color = Theme.ink
+            color = palette?.bg ?: Theme.ink
         }
         val strokePaint = Paint().apply {
             style = Paint.Style.STROKE
             strokeWidth = strokePx
-            color = Theme.fg
+            color = palette?.fg ?: Theme.fg
         }
         canvas.drawRect(box, fillPaint)
         if (styleId == "plain") {
@@ -134,11 +155,301 @@ object HomeStyles {
             val inner = RectF(box.left + strokePx, box.top + strokePx, box.right - strokePx, box.bottom - strokePx)
             canvas.save()
             canvas.clipRect(inner)
-            drawArtwork(canvas, styleId, inner, Theme.fg, Theme.dim, isThumb = true)
+            drawArtwork(canvas, styleId, inner, palette?.fg ?: Theme.fg, palette?.dim ?: Theme.dim, isThumb = true)
             canvas.restore()
         }
-        strokePaint.color = Theme.fg
+        strokePaint.color = palette?.fg ?: Theme.fg
         canvas.drawRect(box, strokePaint)
+    }
+
+    // Fit each illustration into a square so its proportions survive both thumbnails and tall displays.
+    private fun drawScene(canvas: Canvas, id: String, bounds: RectF, fg: Int, accent: Int, thumb: Boolean) {
+        val unit = min(bounds.width(), bounds.height()) / 100f
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = if (thumb) 2.4f else 0.64f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = fg
+        }
+        val soft = Paint(line).apply { color = accent }
+        val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        val bright = Paint(solid).apply { color = fg }
+        canvas.save()
+        canvas.clipRect(bounds)
+        canvas.translate(bounds.centerX(), bounds.top + bounds.height() * if (thumb) 0.5f else 0.59f)
+        canvas.scale(unit, unit)
+        canvas.translate(-50f, -50f)
+        when (id) {
+            "shutter" -> {
+                for (radius in listOf(45f, 42f, 35f)) canvas.drawCircle(50f, 50f, radius, line)
+                repeat(6) {
+                    canvas.drawPath(Path().apply {
+                        moveTo(50f, 15f); lineTo(64f, 42f); lineTo(49f, 33f); lineTo(32.5f, 33f)
+                        lineTo(22f, 29f); quadTo(34f, 14f, 50f, 15f)
+                    }, solid)
+                    canvas.drawLine(50f, 15f, 72f, 58f, line)
+                    canvas.rotate(60f, 50f, 50f)
+                }
+                canvas.drawCircle(50f, 50f, 10f, soft)
+            }
+            "sailing" -> {
+                canvas.drawCircle(76f, 24f, 12f, solid)
+                canvas.drawLine(46f, 8f, 46f, 68f, line)
+                canvas.drawPath(Path().apply {
+                    moveTo(43f, 12f); lineTo(43f, 60f); lineTo(12f, 60f); quadTo(28f, 48f, 43f, 12f)
+                }, bright)
+                canvas.drawPath(Path().apply {
+                    moveTo(50f, 21f); lineTo(50f, 62f); lineTo(76f, 62f); close()
+                    moveTo(10f, 66f); lineTo(85f, 66f); lineTo(72f, 76f); lineTo(20f, 76f); close()
+                }, solid)
+                for (i in 0..3) {
+                    val y = 79f + i * 5
+                    canvas.drawLine(i * 8f, y, 96f - i * 6, y, if (i % 2 == 0) line else soft)
+                }
+            }
+            "trumpet" -> {
+                canvas.rotate(-20f, 50f, 50f)
+                canvas.drawPath(Path().apply {
+                    moveTo(14f, 46f); lineTo(57f, 46f); quadTo(78f, 46f, 84f, 28f)
+                    lineTo(84f, 73f); quadTo(75f, 53f, 57f, 53f); lineTo(14f, 53f); close()
+                }, solid)
+                canvas.drawOval(80f, 28f, 89f, 73f, line)
+                canvas.drawRoundRect(17f, 49f, 62f, 68f, 8f, 8f, line)
+                for (x in listOf(30f, 40f, 50f)) {
+                    canvas.drawRect(x - 2f, 39f, x + 2f, 73f, bright)
+                    canvas.drawLine(x - 3f, 38f, x + 3f, 38f, line)
+                }
+                canvas.drawRect(9f, 44f, 14f, 55f, bright)
+                for (x in listOf(25f, 54f)) {
+                    canvas.drawOval(x - 7, 19f, x, 24f, solid)
+                    canvas.drawLine(x, 22f, x, 10f, soft)
+                }
+                canvas.drawLine(25f, 10f, 54f, 10f, soft)
+            }
+            "crane" -> {
+                fun fold(a: Float, b: Float, x: Float, y: Float, m: Float, n: Float, paint: Paint) {
+                    canvas.drawPath(Path().apply { moveTo(a,b); lineTo(x,y); lineTo(m,n); close() }, paint)
+                }
+                fold(12f, 28f, 42f, 68f, 33f, 66f, bright)
+                fold(12f, 28f, 2f, 41f, 17f, 35f, solid)
+                fold(48f, 63f, 31f, 6f, 69f, 52f, solid)
+                fold(34f, 67f, 47f, 49f, 79f, 61f, bright)
+                fold(55f, 68f, 99f, 33f, 78f, 62f, solid)
+                fold(34f, 67f, 78f, 62f, 54f, 87f, solid)
+                fold(34f, 67f, 54f, 87f, 70f, 97f, bright)
+                canvas.drawLine(34f, 67f, 78f, 62f, line)
+            }
+            "gem" -> {
+                val outline = Path().apply {
+                    moveTo(5f, 38f); lineTo(24f, 16f); lineTo(76f, 16f); lineTo(95f, 38f)
+                    lineTo(50f, 89f); close()
+                }
+                canvas.drawPath(outline, solid)
+                canvas.drawPath(outline, line)
+                canvas.drawPath(Path().apply {
+                    moveTo(5f, 38f); lineTo(95f, 38f)
+                    moveTo(24f, 16f); lineTo(32f, 38f); lineTo(50f, 89f); lineTo(68f, 38f)
+                    lineTo(76f, 16f); moveTo(32f, 38f); lineTo(50f, 16f); lineTo(68f, 38f)
+                }, line)
+                for ((x,y) in listOf(15f to 69f, 88f to 9f, 79f to 80f)) {
+                    canvas.drawLine(x - 4, y, x + 4, y, line)
+                    canvas.drawLine(x, y - 7, x, y + 7, line)
+                }
+            }
+            "quill" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(26f, 73f); cubicTo(30f, 26f, 50f, 12f, 86f, 5f)
+                    quadTo(82f, 36f, 62f, 46f); lineTo(74f, 43f); quadTo(62f, 62f, 26f, 73f)
+                }, solid)
+                canvas.drawPath(Path().apply {
+                    moveTo(75f, 17f); quadTo(36f, 50f, 18f, 89f)
+                    cubicTo(55f, 70f, 60f, 101f, 96f, 80f)
+                }, line)
+                for (i in 0..4) {
+                    val x = 34f + i * 7
+                    val y = 61f - i * 8
+                    canvas.drawLine(x, y, x + 12, y - 3, line)
+                    canvas.drawLine(x, y, x + 2, y - 15, line)
+                }
+            }
+            "sprig" -> {
+                repeat(2) { branch ->
+                    canvas.save()
+                    canvas.translate(50f, 96f)
+                    canvas.rotate(if (branch == 0) -26f else 24f)
+                    if (branch == 1) canvas.scale(0.8f, 0.8f)
+                    canvas.drawLine(0f, 0f, 0f, -87f, line)
+                    for (i in 0..7) {
+                        canvas.save()
+                        canvas.translate(0f, -10f - i * 9)
+                        canvas.rotate(if (i % 2 == 0) -48f else 48f)
+                        canvas.drawOval(-5f, -23f, 5f, 0f, if ((i + branch) % 3 == 0) bright else solid)
+                        canvas.restore()
+                    }
+                    canvas.restore()
+                }
+            }
+            "eclipse" -> {
+                val n = if (thumb) 24 else 96
+                repeat(n) { i ->
+                    canvas.drawLine(50f, 18f, 50f, if (i % 4 == 0) 1f else 9f, if (i % 3 == 0) line else soft)
+                    canvas.rotate(360f / n, 50f, 50f)
+                }
+                canvas.drawCircle(50f, 50f, 29f, line)
+                canvas.drawArc(21f, 21f, 79f, 79f, 195f, 100f, false, Paint(line).apply { strokeWidth = 4f })
+                canvas.drawCircle(29.5f, 29.5f, 5f, bright)
+            }
+            "camp" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(1f, 78f); lineTo(29f, 29f); lineTo(58f, 78f); close()
+                    moveTo(29f, 29f); lineTo(54f, 27f); lineTo(78f, 65f); lineTo(58f, 78f)
+                }, line)
+                canvas.drawPath(Path().apply {
+                    moveTo(12f, 78f); lineTo(29f, 44f); lineTo(45f, 78f); close()
+                    moveTo(35f, 32f); lineTo(52f, 31f); lineTo(73f, 64f); lineTo(59f, 72f); close()
+                }, solid)
+                canvas.drawLine(0f, 83f, 98f, 83f, soft)
+                canvas.drawPath(Path().apply {
+                    moveTo(82f, 78f); quadTo(72f, 74f, 86f, 53f); quadTo(101f, 81f, 82f, 78f)
+                }, bright)
+                canvas.drawCircle(69f, 12f, 8f, solid)
+                for (x in listOf(13f, 37f, 89f)) canvas.drawCircle(x, x / 5f + 9f, 1.4f, bright)
+            }
+            "tunnel" -> {
+                val count = if (thumb) 7 else 20
+                repeat(count) { i ->
+                    val side = 47f * (1f - i.toFloat() / count)
+                    canvas.drawRect(50f - side, 50f - side, 50f + side, 50f + side, if (i % 3 == 0) line else soft)
+                    canvas.rotate(9f, 50f, 50f)
+                }
+            }
+            "saturn" -> {
+                canvas.rotate(-24f, 50f, 50f)
+                canvas.drawCircle(50f, 50f, 26f, solid)
+                canvas.save()
+                canvas.clipPath(Path().apply { addCircle(50f, 50f, 26f, Path.Direction.CW) })
+                for (y in 29..73 step if (thumb) 10 else 5) {
+                    canvas.drawArc(19f, y - 10f, 81f, y + 3f, 0f, 180f, false, line)
+                }
+                canvas.restore()
+                for (radius in listOf(41f, 46f)) {
+                    canvas.drawArc(50f - radius, 40f, 50f + radius, 60f, -53f, 286f, false, line)
+                }
+                canvas.drawCircle(50f, 50f, 26f, line)
+                canvas.drawCircle(32f, 10f, 3.5f, bright)
+                canvas.drawCircle(70f, 83f, 2f, bright)
+                canvas.drawCircle(83f, 27f, 1.4f, solid)
+            }
+            "transit" -> {
+                line.strokeWidth *= 2f
+                soft.strokeWidth *= 2f
+                canvas.drawPath(Path().apply {
+                    moveTo(-5f, 80f); lineTo(22f, 80f); lineTo(68f, 34f); lineTo(68f, 0f)
+                    moveTo(32f, 90f); lineTo(32f, 37f); lineTo(52f, 17f); lineTo(105f, 17f)
+                }, soft)
+                canvas.drawPath(Path().apply {
+                    moveTo(5f, 5f); lineTo(5f, 24f); lineTo(42f, 61f); lineTo(74f, 61f)
+                    lineTo(90f, 77f); lineTo(90f, 99f)
+                    moveTo(5f, 24f); lineTo(32f, 24f); lineTo(58f, 50f); lineTo(105f, 50f)
+                }, line)
+                for ((x,y) in listOf(5f to 24f, 32f to 51f, 41.5f to 61f, 68f to 17f, 90f to 77f)) {
+                    canvas.drawCircle(x, y, 4f, bright)
+                    canvas.drawCircle(x, y, 2f, solid)
+                }
+            }
+            "tide" -> {
+                canvas.drawCircle(62f, 33f, 16f, solid)
+                for (i in 0 until if (thumb) 5 else 13) {
+                    val y = 52f + i * (if (thumb) 9f else 3.7f)
+                    val offset = i * 1.7f
+                    canvas.drawPath(Path().apply {
+                        moveTo(-20f, y)
+                        cubicTo(15f + offset, y + 14f, 18f + offset, y - 20f, 49f + offset, y - 5f)
+                        cubicTo(80f + offset, y + 9f, 90f, y - 6f, 130f, y - 2f)
+                    }, if (i % 3 == 0) line else soft)
+                }
+                canvas.drawLine(12f, 26f, 37f, 26f, line)
+                canvas.drawLine(24f, 31f, 43f, 31f, line)
+            }
+            "bloom" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(48f, 36f); cubicTo(30f, 62f, 69f, 75f, 48f, 105f)
+                    moveTo(52f, 76f); quadTo(60f, 54f, 88f, 57f); quadTo(73f, 79f, 52f, 76f)
+                    moveTo(54f, 88f); quadTo(28f, 88f, 13f, 65f); quadTo(43f, 65f, 54f, 88f)
+                }, line)
+                repeat(8) {
+                    canvas.drawOval(37f, 4f, 59f, 37f, solid)
+                    canvas.drawOval(37f, 4f, 59f, 37f, line)
+                    canvas.rotate(45f, 48f, 36f)
+                }
+                canvas.drawCircle(48f, 36f, 10f, bright)
+                canvas.drawCircle(48f, 36f, 5f, solid)
+            }
+            "runway" -> {
+                canvas.drawLine(0f, 35f, 100f, 35f, soft)
+                for (side in listOf(-1f, 1f)) {
+                    canvas.drawLine(50f + side * 4f, 35f, 50f + side * 41f, 105f, line)
+                    for (i in 1..8) {
+                        val d = i * i.toFloat()
+                        canvas.drawCircle(50f + side * (6f + d * 0.65f), 35f + d, 0.6f + d / 32f, solid)
+                    }
+                    canvas.drawLine(50f + side * 6f, 20f, 50f + side * 18f, 16f, line)
+                }
+                canvas.drawCircle(50f, 20f, 3f, line)
+                for (i in 1..5) {
+                    val y = 35f + i * i * 2.2f
+                    canvas.drawRect(50f - i * 0.35f, y, 50f + i * 0.35f, y + i * 2f, bright)
+                }
+            }
+            "pine" -> {
+                canvas.drawCircle(66f, 22f, 12f, solid)
+                canvas.drawPath(Path().apply {
+                    moveTo(0f, 62f); lineTo(35f, 19f); lineTo(63f, 56f); lineTo(81f, 36f); lineTo(100f, 61f)
+                    moveTo(24f, 33f); lineTo(33f, 30f); lineTo(38f, 36f); lineTo(41f, 27f)
+                }, line)
+                for (i in 0..10) {
+                    val x = i * 10f
+                    val y = 70f - kotlin.math.abs(i - 5) * 6f + (i % 2) * 9f
+                    val paint = if (i % 2 == 0) solid else bright
+                    repeat(3) { level ->
+                        val half = 4f + level * 2f
+                        val top = y + level * 6f
+                        canvas.drawPath(Path().apply {
+                            moveTo(x, top); lineTo(x - half, top + 13f); lineTo(x + half, top + 13f); close()
+                        }, paint)
+                    }
+                    canvas.drawRect(x - 0.8f, y + 24f, x + 0.8f, 102f, paint)
+                }
+            }
+            "arcade" -> {
+                for (i in 0..4) {
+                    val radius = 44f - i * 7f
+                    val y = 48f + i * 5f
+                    val base = 95f - i * 4f
+                    canvas.drawPath(Path().apply {
+                        moveTo(50f - radius, base); lineTo(50f - radius, y)
+                        arcTo(RectF(50f - radius, y - radius, 50f + radius, y + radius), 180f, 180f)
+                        lineTo(50f + radius, base); close()
+                    }, if (i % 2 == 0) line else soft)
+                }
+                canvas.drawCircle(50f, 66f, 6f, solid)
+            }
+            "stereo" -> {
+                canvas.drawRoundRect(3f, 22f, 97f, 78f, 4f, 4f, line)
+                canvas.drawRect(23f, 13f, 77f, 22f, soft)
+                for (x in listOf(25f, 75f)) {
+                    canvas.drawCircle(x, 54f, 18f, line)
+                    canvas.drawCircle(x, 54f, 14f, solid)
+                    canvas.drawCircle(x, 54f, 6f, bright)
+                    canvas.drawLine(x - 14f, 29f, x + 14f, 29f, soft)
+                }
+                repeat(7) { i ->
+                    canvas.drawRect(46f, 37f + i * 5f, 54f, 40f + i * 5f, if (i < 2) solid else bright)
+                }
+            }
+        }
+        canvas.restore()
     }
 
     private fun drawArtwork(
@@ -152,6 +463,10 @@ object HomeStyles {
         val w = r.width()
         val h = r.height()
         if (w <= 0f || h <= 0f) return
+        if (id in sceneIds) {
+            drawScene(canvas, id, r, fgCol, dimCol, isThumb)
+            return
+        }
         val sw = if (isThumb) Theme.dp(1.2f) else Theme.dp(1.8f)
 
         val pFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = fgCol }

@@ -153,6 +153,78 @@ object ThemeCatalog {
         pairedBackdropId = pairedBackdropId,
     )
 
+    val studioThemes = listOf(
+        spec("cinema", "Matinee", "Flip clock and cinema frames", 0xFF201418.toInt(), 0xFFFFEDC6.toInt(),
+            0xFFFF8573.toInt(), 0xFFFF8573.toInt(), 0xFF201418.toInt(), homeLabel = 0xFFFFEDC6.toInt(),
+            homeDesign = HomeDesign.CINEMA, pairedBackdropId = "shutter"),
+        spec("sail", "Regatta", "Apps rise and fall in gentle waves", 0xFF092937.toInt(), 0xFFB4F7FF.toInt(),
+            0xFFFFD185.toInt(), 0xFFFFD185.toInt(), 0xFF092937.toInt(), homeLabel = 0xFFB4F7FF.toInt(),
+            homeDesign = HomeDesign.SAIL, pairedBackdropId = "sailing"),
+        spec("groove", "Blue Note", "Turntable clock and paired tracks", 0xFF1C183B.toInt(), 0xFFFBD885.toInt(),
+            0xFFCAAEFF.toInt(), 0xFFCAAEFF.toInt(), 0xFF1C183B.toInt(), homeLabel = 0xFFFBD885.toInt(),
+            homeDesign = HomeDesign.GROOVE, pairedBackdropId = "trumpet"),
+        spec("paperfold", "Persimmon", "Stacked time and folded corners", 0xFF35180F.toInt(), 0xFFFFE6CB.toInt(),
+            0xFFFF986B.toInt(), 0xFFFF986B.toInt(), 0xFF35180F.toInt(), homeLabel = 0xFFFFE6CB.toInt(),
+            homeDesign = HomeDesign.PAPERFOLD, pairedBackdropId = "crane"),
+        spec("prism", "Ultraviolet", "Interlocking rows of diamonds", 0xFF190D33.toInt(), 0xFFF6CEFF.toInt(),
+            0xFF91EEFF.toInt(), 0xFF91EEFF.toInt(), 0xFF190D33.toInt(), homeLabel = 0xFFF6CEFF.toInt(),
+            homeDesign = HomeDesign.PRISM, pairedBackdropId = "gem"),
+        spec("verse", "Mulberry", "Time in words and a quiet type index", 0xFF291627.toInt(), 0xFFF7C4DE.toInt(),
+            0xFFDFCC91.toInt(), 0xFFDFCC91.toInt(), 0xFF291627.toInt(), homeLabel = 0xFFF7C4DE.toInt(),
+            homeDesign = HomeDesign.VERSE, pairedBackdropId = "quill"),
+        spec("garden", "Matcha", "Arched windows and growing vines", 0xFF102B1C.toInt(), 0xFFD9F8AC.toInt(),
+            0xFFFAD3A9.toInt(), 0xFFFAD3A9.toInt(), 0xFF102B1C.toInt(), homeLabel = 0xFFD9F8AC.toInt(),
+            homeDesign = HomeDesign.GARDEN, pairedBackdropId = "sprig"),
+        spec("lunar", "Eclipse", "A crescent and curved app rows", 0xFF10142B.toInt(), 0xFFEAEAFF.toInt(),
+            0xFFAAACFA.toInt(), 0xFFAAACFA.toInt(), 0xFF10142B.toInt(), homeLabel = 0xFFEAEAFF.toInt(),
+            homeDesign = HomeDesign.LUNAR, pairedBackdropId = "eclipse"),
+        spec("trail", "Base Camp", "Mountain clock and zigzag shortcuts", 0xFF202522.toInt(), 0xFFFFEBAF.toInt(),
+            0xFFF7A765.toInt(), 0xFFF7A765.toInt(), 0xFF202522.toInt(), homeLabel = 0xFFFFEBAF.toInt(),
+            homeDesign = HomeDesign.TRAIL, pairedBackdropId = "camp"),
+        spec("pulse", "Laser Club", "Digital time and a compact pad bank", 0xFF041B1B.toInt(), 0xFF51FFD5.toInt(),
+            0xFFFF8AB9.toInt(), 0xFFFF8AB9.toInt(), 0xFF041B1B.toInt(), homeLabel = 0xFF51FFD5.toInt(),
+            homeDesign = HomeDesign.PULSE, pairedBackdropId = "tunnel"),
+    )
+
+    val signatureThemes = listOf(
+        spec("signal", "Signal", "Bold type and vermilion", 0xFF171717.toInt(), 0xFFFFF4DB.toInt(),
+            0xFFFF633E.toInt(), 0xFFECC6A2.toInt(), 0xFF161616.toInt(), homeLabel = 0xFFFFF4DB.toInt(),
+            homeDesign = HomeDesign.POSTER, pairedBackdropId = "plain"),
+        spec("meridian", "Meridian", "Midnight blue and lime", 0xFF0A1830.toInt(), 0xFFE1F3FF.toInt(),
+            0xFFD6FA70.toInt(), 0xFF9ACACF.toInt(), 0xFF071225.toInt(), homeLabel = 0xFFE1F3FF.toInt(),
+            homeDesign = HomeDesign.DIAL, pairedBackdropId = "stars"),
+        spec("fig", "Fig & Linen", "Plum and soft linen", 0xFF301D2B.toInt(), 0xFFFFF0D2.toInt(),
+            0xFFE3AC97.toInt(), 0xFFE9C8B3.toInt(), 0xFF301D2B.toInt(), homeLabel = 0xFFFFF0D2.toInt(),
+            homeDesign = HomeDesign.ALMANAC, pairedBackdropId = "plain"),
+    )
+
+    val featuredThemes = listOf(
+        spec("perigee", "Perigee", "Lilac and apricot", 0xFF15132D.toInt(), 0xFFE2D5FF.toInt(),
+            0xFFFFB585.toInt(), 0xFFFFB585.toInt(), 0xFF15132D.toInt(), homeLabel = 0xFFE2D5FF.toInt(),
+            homeDesign = HomeDesign.ORBITAL, pairedBackdropId = "saturn"),
+        spec("switchyard", "Switchyard", "Signal yellow on asphalt", 0xFF191D21.toInt(), 0xFFFFE266.toInt(),
+            0xFFB3C4CD.toInt(), 0xFFB3C4CD.toInt(), 0xFF191D21.toInt(), homeLabel = 0xFFFFE266.toInt(),
+            homeDesign = HomeDesign.RAIL_LEFT, pairedBackdropId = "transit"),
+        spec("lagoon", "Lagoon", "Aqua and sea glass", 0xFF052D38.toInt(), 0xFF9AFAF0.toInt(),
+            0xFF81BFE6.toInt(), 0xFF81BFE6.toInt(), 0xFF052D38.toInt(), homeLabel = 0xFF9AFAF0.toInt(),
+            homeDesign = HomeDesign.BOTTOM_HUD, pairedBackdropId = "tide"),
+        spec("hibiscus", "Hibiscus", "Peach and rose", 0xFF391A30.toInt(), 0xFFFFE0BE.toInt(),
+            0xFFFF94B1.toInt(), 0xFFFF94B1.toInt(), 0xFF391A30.toInt(), homeLabel = 0xFFFFE0BE.toInt(),
+            homeDesign = HomeDesign.CAPSULE_MOD, pairedBackdropId = "bloom"),
+        spec("afterburn", "Afterburn", "Tangerine and ice blue", 0xFF121D32.toInt(), 0xFFFFAF73.toInt(),
+            0xFF99D9FC.toInt(), 0xFF99D9FC.toInt(), 0xFF121D32.toInt(), homeLabel = 0xFFFFAF73.toInt(),
+            homeDesign = HomeDesign.NOTCH_DECK, pairedBackdropId = "runway"),
+        spec("canopy", "Canopy", "Citrus and fern", 0xFF102B25.toInt(), 0xFFE0F694.toInt(),
+            0xFF83D6A9.toInt(), 0xFF83D6A9.toInt(), 0xFF102B25.toInt(), homeLabel = 0xFFE0F694.toInt(),
+            homeDesign = HomeDesign.RETICLE, pairedBackdropId = "pine"),
+        spec("sundial", "Sundial", "Champagne and copper", 0xFF342318.toInt(), 0xFFFFF1C4.toInt(),
+            0xFFF1AA76.toInt(), 0xFFF1AA76.toInt(), 0xFF342318.toInt(), homeLabel = 0xFFFFF1C4.toInt(),
+            homeDesign = HomeDesign.GAZETTE, pairedBackdropId = "arcade"),
+        spec("mixtape", "Mixtape", "Pink and electric cyan", 0xFF210F37.toInt(), 0xFFFFB7E9.toInt(),
+            0xFF6EE5F6.toInt(), 0xFF6EE5F6.toInt(), 0xFF210F37.toInt(), homeLabel = 0xFFFFB7E9.toInt(),
+            homeDesign = HomeDesign.CASSETTE, pairedBackdropId = "stereo"),
+    )
+
     val ALL: List<ThemeSpec> = listOf(
         spec("classic", "Classic", "The organizer LCD", 0xFF393938.toInt(), 0xFFB8BAAD.toInt(), 0xFF8C8D85.toInt(), 0xFFA4A699.toInt(), 0xFF2B2B2A.toInt(), 0xFFA6A89C.toInt(), 0xFFB3B6A9.toInt(), 0xFFA7AA9D.toInt(), 0xFF1E1E1C.toInt(), homeDesign = HomeDesign.ORGANIZER),
         spec("amber", "Amber", "Warm orange glow", 0xFF2C261F.toInt(), 0xFFE2A63F.toInt(), 0xFFA67B35.toInt(), 0xFFC78F32.toInt(), 0xFF2E1B06.toInt(), 0xFFC99746.toInt(), homeDesign = HomeDesign.DASHBOARD),
@@ -199,7 +271,7 @@ object ThemeCatalog {
         oledSpec("stealth_gold", "Gold Dust", "Charcoal OLED · Warm brass", 0xFFE6CA7E.toInt(), 0xFF877647.toInt(), HomeDesign.GAZETTE, "stars", bg = 0xFF0A0A09.toInt()),
         oledSpec("void_lavender", "Lavender Void", "Pure black · Pastel lilac tiles", 0xFFD4C6FF.toInt(), 0xFF74689E.toInt(), HomeDesign.POCKET_WATCH, "blocks"),
         oledSpec("mono_wire", "Graphite Wire", "Matte obsidian · Architectural grid", 0xFFDCDFE3.toInt(), 0xFF7A7E86.toInt(), HomeDesign.SPLIT_DECK, "terminal_grid", bg = 0xFF101113.toInt()),
-    )
+    ) + featuredThemes + signatureThemes + studioThemes
 
     fun resolveHomeDesign(themeId: String, overrideKey: String?): HomeDesign =
         HomeDesign.fromKey(overrideKey) ?: (ALL.firstOrNull { it.id == themeId } ?: ALL.first()).homeDesign

@@ -37,6 +37,21 @@ import java.util.Calendar
 import java.util.TimeZone
 
 class CoreLogicTest {
+    @Test fun studioDesignsCanBeSelectedIndependently() {
+        val themes = ThemeCatalog.studioThemes
+        assertEquals(10, themes.size)
+        assertEquals(10, themes.distinctBy { it.homeDesign }.size)
+        assertEquals(10, themes.distinctBy { it.pairedBackdropId }.size)
+        for (theme in themes) {
+            assertTrue(theme.homeDesign.isStudio && theme.homeDesign.usesSignatureHeader)
+            assertEquals(theme.homeDesign, ThemeCatalog.resolveHomeDesign(theme.id, "auto"))
+            assertEquals(theme.homeDesign, HomeDesign.fromKey(theme.homeDesign.key))
+            assertEquals(theme.pairedBackdropId, HomeStyles.find(theme.pairedBackdropId).id)
+            assertEquals(HomeDesign.POSTER, ThemeCatalog.resolveHomeDesign(theme.id, "poster"))
+        }
+        for (icon in IconStyle.entries) assertEquals(icon, IconStyle.fromKey(icon.key))
+    }
+
 
     @Test
     fun sunCalc_kolkataDecDayAndNight() {
@@ -148,7 +163,7 @@ class CoreLogicTest {
         assertEquals(HomeDesign.CASSETTE, ThemeCatalog.resolveHomeDesign("sepia", "auto"))
         assertEquals(HomeDesign.POCKET_WATCH, ThemeCatalog.resolveHomeDesign("pocket", "auto"))
         assertEquals(HomeDesign.GAZETTE, ThemeCatalog.resolveHomeDesign("classic", HomeDesign.GAZETTE.key))
-        assertEquals(20, HomeDesign.entries.size)
+        assertEquals(39, HomeDesign.entries.size)
         assertFalse(HomeDesign.TEXT_ONLY.showsIcons)
         assertFalse(HomeDesign.TELETEXT.showsIcons)
         assertFalse(HomeDesign.MATRIX_TAGS.showsIcons)
@@ -163,11 +178,18 @@ class CoreLogicTest {
         assertTrue(HomeDesign.NOTCH_DECK.showsIcons)
         assertEquals(HomeDesign.ORBITAL, ThemeCatalog.resolveHomeDesign("classic", HomeDesign.ORBITAL.key))
         assertTrue(HomeStyles.ALL.size >= 25)
-        assertEquals(24, ThemeCatalog.ALL.size)
+        assertEquals(45, ThemeCatalog.ALL.size)
+        assertEquals(45, ThemeCatalog.ALL.distinctBy { it.id }.size)
+        assertEquals(43, HomeStyles.ALL.distinctBy { it.id }.size)
+        assertEquals(8, ThemeCatalog.featuredThemes.distinctBy { it.homeDesign }.size)
+        for (theme in ThemeCatalog.featuredThemes) {
+            assertEquals(theme.pairedBackdropId, HomeStyles.find(theme.pairedBackdropId).id)
+            assertEquals(theme.homeDesign, ThemeCatalog.resolveHomeDesign(theme.id, "auto"))
+        }
         val onyx = ThemeCatalog.ALL.first { it.id == "onyx_spectrum" }
         assertEquals("spectrum", onyx.pairedBackdropId)
         assertEquals(HomeDesign.TEXT_ONLY, onyx.homeDesign)
-        assertEquals(10, IconStyle.entries.size)
+        assertEquals(20, IconStyle.entries.size)
     }
 
     @Test

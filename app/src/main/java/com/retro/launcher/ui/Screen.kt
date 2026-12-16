@@ -23,6 +23,7 @@ interface Screen {
 }
 
 interface LauncherHost {
+    fun pickWallpaper()
     fun push(screen: Screen)
     fun pop()
     fun popToRoot()

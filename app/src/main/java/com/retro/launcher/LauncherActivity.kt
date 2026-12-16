@@ -23,6 +23,9 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.retro.launcher.core.PersonalWallpaper
+import com.retro.launcher.core.BgExecutor
+import com.retro.launcher.ui.settings.StylePreviewScreen
 import com.retro.launcher.core.Fonts
 import com.retro.launcher.core.Prefs
 import com.retro.launcher.core.Theme
@@ -52,6 +55,8 @@ import com.retro.launcher.ui.pager.PagerListener
 import com.retro.launcher.ui.pager.PagerScreen
 import com.retro.launcher.ui.settings.SettingsScreens
 import kotlin.math.max
+
+private const val PICK_WALLPAPER = 7401
 
 /**
  * Single launcher Activity managing a lightweight Screen stack of Canvas Views.
@@ -123,6 +128,9 @@ class LauncherActivity : Activity(), LauncherHost {
 
         Fonts.init(this)
         prefs = Prefs(this)
+        if (prefs.homeStyleId == PersonalWallpaper.style.id) {
+            PersonalWallpaper.restore(applicationContext) { homeScreen.invalidate() }
+        }
         Theme.initMetrics(this)
         Theme.apply(prefs)
 
@@ -713,8 +721,34 @@ class LauncherActivity : Activity(), LauncherHost {
     }
 
     @Suppress("DEPRECATION")
+    override fun pickWallpaper() {
+        val intent = Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+        try {
+            startActivityForResult(intent, PICK_WALLPAPER)
+        } catch (_: android.content.ActivityNotFoundException) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"), PICK_WALLPAPER)
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_WALLPAPER) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            val origin = stack.lastOrNull()
+            BgExecutor.execute {
+                val photo = runCatching { PersonalWallpaper.decode(applicationContext, uri) }.getOrNull()
+                runOnUiThread {
+                    if (isDestroyed || isFinishing || origin !== stack.lastOrNull()) return@runOnUiThread
+                    if (photo == null) {
+                        android.widget.Toast.makeText(this, "Could not open photo", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        push(StylePreviewScreen(this, this, prefs, PersonalWallpaper.style, photo))
+                    }
+                }
+            }
+            return
+        }
         if (requestCode == REQ_HOME_ROLE) {
             homeScreen.refreshData()
             stack.lastOrNull()?.onShow()

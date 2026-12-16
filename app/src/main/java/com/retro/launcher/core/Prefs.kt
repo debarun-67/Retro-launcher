@@ -46,6 +46,16 @@ enum class FolderLogoStyle(val key: String, val label: String) {
 
 enum class IconStyle(val key: String, val label: String, val note: String) {
     PIXEL("pixel", "Pixel", "Classic crisp 1-bit pixel art"),
+    FILM("film", "Film edges", "Inspired by Matinee"),
+    PORT("port", "Porthole", "Inspired by Regatta"),
+    DISC("disc", "Record label", "Inspired by Blue Note"),
+    FOLD("fold", "Folded corner", "Inspired by Persimmon"),
+    GEM("gem", "Faceted gem", "Inspired by Ultraviolet"),
+    UNDERLINE("underline", "Brush underline", "Inspired by Mulberry"),
+    LEAF("leaf", "Leaf outline", "Inspired by Matcha"),
+    HALO("halo", "Broken halo", "Inspired by Eclipse"),
+    SHIELD("shield", "Trail badge", "Inspired by Base Camp"),
+    RAILS("rails", "Twin rails", "Inspired by Laser Club"),
     FRAMED("framed", "Keycap", "Tactile bordered keycap shadow frame"),
     INVERTED("inverted", "Invert", "Solid high-contrast LCD badge cutout"),
     DITHER("dither", "Dither", "Dot-matrix patterned tile backdrop"),
@@ -67,6 +77,25 @@ enum class HomeDesign(
     val note: String,
     val showsIcons: Boolean = true,
 ) {
+    CINEMA("cinema", "Film Strip", "Flip clock and cinema frames"),
+    SAIL("sail", "Ocean Swell", "Apps rise and fall in gentle waves"),
+    GROOVE("groove", "Track List", "Turntable clock and paired tracks"),
+    PAPERFOLD("paperfold", "Folded Paper", "Stacked time and folded corners"),
+    PRISM("prism", "Kaleidoscope", "Interlocking rows of diamonds"),
+    VERSE("verse", "Verse", "Time in words and a quiet type index", false),
+    GARDEN("garden", "Greenhouse", "Arched windows and growing vines"),
+    LUNAR("lunar", "Moonrise", "A crescent and curved app rows"),
+    TRAIL("trail", "Switchbacks", "Mountain clock and zigzag shortcuts"),
+    PULSE("pulse", "Sequencer", "Digital time and a compact pad bank"),
+    POSTER("poster", "Poster", "Oversized clock and bold app names", false),
+    DIAL("dial", "Dial", "Eight shortcuts around a live clock"),
+    ALMANAC("almanac", "Almanac", "Month calendar and serif directory"),
+    MOSAIC("mosaic", "Mosaic", "Alternating large and small tiles"),
+    HONEYCOMB("honeycomb", "Honeycomb", "Staggered rows of hexagonal icons"),
+    HEADLINERS("headliners", "Headliners", "Three favourites above a compact grid"),
+    TICKETS("tickets", "Ticket Roll", "Two columns of perforated stubs"),
+    FILES("files", "File Index", "Text-only tabs in three columns", false),
+    TIMELINE("timeline", "Timeline", "App pairs along a central track"),
     ORGANIZER("organizer", "Organizer", "Solid date chip & classic 4-col LCD icon grid", true),
     TEXT_ONLY("text_only", "Plain List", "No icons — pure app titles & clean hairline metrics", false),
     TERMINAL("terminal", "Terminal", "Command prompt header & 2-col CLI directory", true),
@@ -87,6 +116,43 @@ enum class HomeDesign(
     RAIL_LEFT("side_spine", "Side Spine", "No icons — left vertical node spine & numbered index", false),
     CAPSULE_MOD("capsule", "Capsule Pills", "Split capsule top bar, circle + pill telemetry & 4-col bubbles", true),
     NOTCH_DECK("chamfer", "Chamfer Deck", "45° beveled avionics wing header & chamfered pods", true);
+
+    val isStudio: Boolean
+        get() = when (this) {
+            CINEMA, SAIL, GROOVE, PAPERFOLD, PRISM, VERSE, GARDEN, LUNAR, TRAIL, PULSE -> true
+            else -> false
+        }
+
+    val usesSignatureHeader: Boolean
+        get() = when (this) {
+            POSTER, DIAL, ALMANAC, MOSAIC, HONEYCOMB, HEADLINERS, TICKETS, FILES, TIMELINE -> true
+            else -> isStudio
+        }
+
+    /** Header, metric strip and search treatment used alongside the app grid. */
+    val chrome: HomeDesign
+        get() = when (this) {
+            CINEMA -> CASSETTE
+            SAIL -> ORBITAL
+            GROOVE -> TYPEWRITER
+            PAPERFOLD -> NOTCH_DECK
+            PRISM -> BLUEPRINT
+            VERSE -> TEXT_ONLY
+            GARDEN -> CAPSULE_MOD
+            LUNAR -> ORBITAL
+            TRAIL -> RETICLE
+            PULSE -> TERMINAL
+            POSTER -> TEXT_ONLY
+            DIAL -> ORBITAL
+            ALMANAC -> GAZETTE
+            MOSAIC -> HANDHELD
+            HONEYCOMB -> ORBITAL
+            HEADLINERS -> CAPSULE_MOD
+            TICKETS -> NOTCH_DECK
+            FILES -> TYPEWRITER
+            TIMELINE -> RETICLE
+            else -> this
+        }
 
     companion object {
         fun fromKey(k: String?): HomeDesign? = entries.firstOrNull { it.key == k }
@@ -228,8 +294,14 @@ class Prefs(context: Context) {
         get() = readStringMap("renamed_apps")
         set(map) = writeStringMap("renamed_apps", map)
 
+    private var cachedOverrides = "" to emptyMap<String, String>()
+
     var iconOverrides: Map<String, String>
-        get() = readStringMap("icon_overrides")
+        @Synchronized get() {
+            val raw = sp.getString("icon_overrides", null).orEmpty()
+            if (raw != cachedOverrides.first) cachedOverrides = raw to parseStringMap(raw)
+            return cachedOverrides.second
+        }
         set(map) = writeStringMap("icon_overrides", map)
 
     var focusCode: String
@@ -548,6 +620,10 @@ class Prefs(context: Context) {
 
     private fun readStringMap(key: String): Map<String, String> {
         val raw = sp.getString(key, null) ?: return emptyMap()
+        return parseStringMap(raw)
+    }
+
+    private fun parseStringMap(raw: String): Map<String, String> {
         if (raw.isEmpty()) return emptyMap()
         return try {
             val json = JSONObject(raw)
