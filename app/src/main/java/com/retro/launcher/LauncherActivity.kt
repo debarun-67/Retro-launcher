@@ -84,6 +84,10 @@ class LauncherActivity : Activity(), LauncherHost {
 
     private val stack = ArrayList<Screen>()
     private var activeOverlay: View? = null
+        set(value) {
+            if (value != null && ::homeScreen.isInitialized) homeScreen.stopHands()
+            field = value
+        }
 
     private var topInsetPx = 0
     private var bottomInsetPx = 0
@@ -569,8 +573,22 @@ class LauncherActivity : Activity(), LauncherHost {
         requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQ_BLUETOOTH)
     }
 
+    override fun requestHandCamera() {
+        if (prefs.handButtonEnabled && stack.lastOrNull() === homeScreen) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_HAND)
+        }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_HAND) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                if (stack.lastOrNull() === homeScreen && activeOverlay == null) homeScreen.onCameraGranted()
+            } else {
+                android.widget.Toast.makeText(this, "Camera access is off. Enable it in App info to use HAND.", android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         if (requestCode == REQ_ACTIVITY || requestCode == REQ_HEALTH) {
             healthData.invalidateCache()
             healthData.refreshIfNeeded(force = true) {
@@ -997,5 +1015,6 @@ class LauncherActivity : Activity(), LauncherHost {
         private const val REQ_HOME_ROLE = 102
         private const val REQ_BLUETOOTH = 103
         private const val REQ_HEALTH = 104
+        private const val REQ_HAND = 105
     }
 }

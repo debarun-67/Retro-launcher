@@ -186,6 +186,7 @@ data class WidgetPlacement(
     val bgMode: Int = 0,          // 0 = SOLID, 1 = SOFT, 2 = CLEAR
     val borderMode: Int = 0,      // 0 = CRISP, 1 = SHADOW, 2 = NONE
     val visibilityMode: Int = 1,  // 0 = SUBTLE, 1 = NORMAL, 2 = BOLD
+    val design: Int = 0,
 )
 
 object WidgetCodec {
@@ -205,7 +206,7 @@ object WidgetCodec {
             val bg = (parts.getOrNull(6)?.toIntOrNull() ?: 0).coerceIn(0, 2)
             val bd = (parts.getOrNull(7)?.toIntOrNull() ?: 0).coerceIn(0, 2)
             val vis = (parts.getOrNull(8)?.toIntOrNull() ?: 1).coerceIn(0, 2)
-            out.add(WidgetPlacement(id, type, size, page, nx, ny, bg, bd, vis))
+            out.add(WidgetPlacement(id, type, size, page, nx, ny, bg, bd, vis, parts.getOrNull(9)?.toIntOrNull()?.coerceIn(0, 2) ?: 0))
         }
         return out
     }
@@ -217,12 +218,12 @@ object WidgetCodec {
             val bd = w.borderMode.coerceIn(0, 2)
             val vis = w.visibilityMode.coerceIn(0, 2)
             val hasCoords = w.normX in 0f..1f && w.normY in 0f..1f
-            val hasCustomStyle = bg != 0 || bd != 0 || vis != 1
+            val hasCustomStyle = w.design != 0 || bg != 0 || bd != 0 || vis != 1
             when {
                 hasCustomStyle -> {
                     val nx = if (w.normX in 0f..1f) w.normX else -1f
                     val ny = if (w.normY in 0f..1f) w.normY else -1f
-                    "${w.id}|${w.type}|${w.size.key}|$p|$nx|$ny|$bg|$bd|$vis"
+                    "${w.id}|${w.type}|${w.size.key}|$p|$nx|$ny|$bg|$bd|$vis" + if (w.design == 0) "" else "|${w.design}"
                 }
                 hasCoords -> "${w.id}|${w.type}|${w.size.key}|$p|${w.normX}|${w.normY}"
                 else -> "${w.id}|${w.type}|${w.size.key}|$p"
@@ -273,9 +274,12 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("motion_v2", true)
         set(value) = sp.edit().putBoolean("motion_v2", value).apply()
 
-    var preciseGestures: Boolean
-        get() = sp.getBoolean("precise_gestures", false)
-        set(value) = sp.edit().putBoolean("precise_gestures", value).apply()
+    var gestureSensitivity: DrawGestureRecognizer.Sensitivity
+        get() {
+            val fallback = if (sp.getBoolean("precise_gestures", false)) 2 else 1
+            return DrawGestureRecognizer.Sensitivity.entries[sp.getInt("gesture_sensitivity", fallback).coerceIn(0, 2)]
+        }
+        set(value) = sp.edit().putInt("gesture_sensitivity", value.ordinal).remove("precise_gestures").apply()
 
     fun palette(slot: Int) = Palette.parse(sp.getString("palette_$slot", null))
 
@@ -667,6 +671,23 @@ class Prefs(context: Context) {
     var hiddenFolders: Set<String>
         get() = sp.getStringSet("lib_hidden_folders", emptySet())?.toSet() ?: emptySet()
         set(set) = sp.edit().putStringSet("lib_hidden_folders", set.toSet()).apply()
+
+    // This opt-in belongs to this device. A backup never activates camera controls.
+    var handBindings: Map<String, String>
+        get() = if (sp.contains("hand_bindings")) readStringMap("hand_bindings") else HandCommands.defaults
+        set(value) = writeStringMap("hand_bindings", value)
+
+    var qrApp: String?
+        get() = sp.getString("qr_app", null)
+        set(value) = sp.edit().putString("qr_app", value).apply()
+
+    var qrPaymentsOnly: Boolean
+        get() = sp.getBoolean("qr_upi_only", true)
+        set(value) = sp.edit().putBoolean("qr_upi_only", value).apply()
+
+    var handButtonEnabled: Boolean
+        get() = sp.getBoolean("hand_button", false)
+        set(v) = sp.edit().putBoolean("hand_button", v).apply()
 
     var drawPadEnabled: Boolean
         get() = sp.getBoolean("draw_pad_enabled", true)

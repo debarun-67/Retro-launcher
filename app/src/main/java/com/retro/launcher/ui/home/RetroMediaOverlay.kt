@@ -1,7 +1,6 @@
 package com.retro.launcher.ui.home
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -21,7 +20,7 @@ import kotlin.math.sin
 /**
  * Expanded Retro Dynamic Island card overlay shown when tapping the Dynamic Island pill.
  * Compact cassette/winamp-style layout in the active theme palette:
- * top-left dark visualizer screen (or monochrome cover art), top-right title/artist/time,
+ * top-left dark visualizer screen (or album art), top-right title/artist/time,
  * middle scrub slider, and bottom 5-button retro control bar.
  */
 class RetroMediaOverlay(
@@ -48,9 +47,7 @@ class RetroMediaOverlay(
     private val textPaint = TextPaint()
     private val path = Path()
 
-    private var cachedArtSrc: Bitmap? = null
-    private var cachedMonoArt: Bitmap? = null
-    private var showCoverMode = false
+    private var showCoverMode = true
     private var draggingSeek = false
     private var scrubRatio = -1f
     private var animPhase = 0
@@ -84,15 +81,6 @@ class RetroMediaOverlay(
     override fun onDetachedFromWindow() {
         removeCallbacks(tickRunnable)
         super.onDetachedFromWindow()
-    }
-
-    private fun resolveMonoArt(artSz: Int): Bitmap? {
-        val raw = mediaState.artBitmap ?: return null
-        if (raw !== cachedArtSrc || cachedMonoArt == null) {
-            cachedArtSrc = raw
-            cachedMonoArt = MonochromeLogos.toMonochromeArt(raw, artSz)
-        }
-        return cachedMonoArt
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -140,7 +128,7 @@ class RetroMediaOverlay(
         val innerW = innerR - innerL
 
         // 1. Top-left dark display screen + Top-right Track / Artist / Timestamp
-        val screenW = innerW * 0.48f
+        val screenW = minOf(screenH, innerW * 0.48f)
         val screenT = cardRect.top + pad
         screenRect.set(innerL, screenT, innerL + screenW, screenT + screenH)
 
@@ -291,11 +279,11 @@ class RetroMediaOverlay(
 
     private fun drawCoverInsideScreen(canvas: Canvas, sr: RectF) {
         val artSz = (sr.height() - Theme.dp(10f)).roundToInt().coerceAtLeast(24)
-        val monoArt = resolveMonoArt(artSz)
+        val cover = mediaState.artBitmap
         val left = sr.centerX() - artSz * 0.5f
         val top = sr.centerY() - artSz * 0.5f
-        if (monoArt != null) {
-            canvas.drawBitmap(monoArt, left, top, bmpPaint)
+        if (cover != null && !cover.isRecycled) {
+            canvas.drawBitmap(cover, null, RectF(left, top, left + artSz, top + artSz), bmpPaint)
             DrawKit.drawCrispBorder(canvas, left, top, left + artSz, top + artSz, Theme.dp(1f), Theme.fgStrokePaint)
         } else {
             val musicIcon = Icons.getBitmap("", mediaState.title, "music", artSz - 8)

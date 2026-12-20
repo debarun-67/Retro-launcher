@@ -1252,7 +1252,7 @@ class DrawGesturePadScreen(
         val cnt = DrawGestureRecognizer.decodeInstanceList(prefs.customDrawTemplates[recordForLetter.uppercase()]).size
         "$cnt/8 variations saved · draw & tap ADD SHAPE"
     } else {
-        "Draw P, W, C, I or any assigned letter (supports multi-stroke)"
+        "${prefs.gestureSensitivity.name} · Try a letter or shape"
     }
 
     override fun onInsetsChanged(topPx: Int, bottomPx: Int) {
@@ -1326,7 +1326,7 @@ class DrawGesturePadScreen(
 
         Fonts.applyMono(textPaint, Theme.dp(11.5f), Theme.fg)
         val sFm = textPaint.fontMetrics
-        canvas.drawText(statusText, innerL, dockT + pad - sFm.ascent, textPaint)
+        canvas.drawText(android.text.TextUtils.ellipsize(statusText, textPaint, innerW, android.text.TextUtils.TruncateAt.END).toString(), innerL, dockT + pad - sFm.ascent, textPaint)
 
         val btnY = dockT + pad + Theme.dp(24f)
         val gap = Theme.dp(8f)
@@ -1347,14 +1347,16 @@ class DrawGesturePadScreen(
                         prefs.customDrawTemplates = map
                         strokes.clear()
                         statusText = "Added! Now ${savedCount()}/8 variations saved"
-                        invalidate()
+                    } else {
+                        statusText = "Draw larger · up to 16 strokes"
                     }
+                    invalidate()
                 }
             }
         } else {
             drawDockBtn(canvas, RectF(innerL, btnY, innerL + innerW, btnY + btnH), "CLEAR PAD", filled = false) {
                 strokes.clear()
-                statusText = "Draw P, W, C, I or any assigned letter (supports multi-stroke)"
+                statusText = "${prefs.gestureSensitivity.name} · Try a letter or shape"
                 invalidate()
             }
         }
@@ -1419,12 +1421,12 @@ class DrawGesturePadScreen(
                         cur.add(endPt)
                     }
                     if (recordForLetter == null) {
-                        val match = DrawGestureRecognizer.recognize(strokes, prefs.drawShortcuts.keys, prefs.customDrawTemplates, prefs.preciseGestures)
+                        val match = DrawGestureRecognizer.recognize(strokes, prefs.drawShortcuts.keys, prefs.customDrawTemplates, sensitivity = prefs.gestureSensitivity)
                         statusText = if (match != null) {
                             val target = appRepo.drawShortcutLabel(match.letter)
                             "Matched '${match.letter}' (${(match.confidence * 100).toInt()}%) -> $target"
                         } else {
-                            "No match (${strokes.size} stroke) — add stroke/dot or clear"
+                            "No clear match · add a stroke or clear"
                         }
                     } else {
                         statusText = "${strokes.size} stroke(s) captured · tap ADD SHAPE to save"

@@ -238,6 +238,8 @@ class MediaState(private val context: Context) {
         val nextDur = (meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
         val nextArt = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            ?: meta?.description?.iconBitmap
         val nextSource = resolveSourceLabel(ctrl.packageName)
 
         if (MediaSessionRules.isRetainedState(state) && track.isNotEmpty()) {

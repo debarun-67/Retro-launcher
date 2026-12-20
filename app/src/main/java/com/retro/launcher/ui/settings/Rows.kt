@@ -26,6 +26,9 @@ sealed class SettingRow {
         val stylePreviewId: String? = null,
         val homeDesignPreview: HomeDesign? = null,
         val iconStylePreview: IconStyle? = null,
+        val clockPreview: com.retro.launcher.core.WidgetPlacement? = null,
+        val quickAdd: (() -> Unit)? = null,
+        val alreadyAdded: Boolean = false,
         val onClick: () -> Unit,
     ) : SettingRow()
 

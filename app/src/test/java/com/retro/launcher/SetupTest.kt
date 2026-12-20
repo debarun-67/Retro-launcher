@@ -11,7 +11,7 @@ class SetupTest {
     private val values = mapOf(
         "theme" to "palette_2", "palette_2" to "131313,FEFEFE,FF721A", "home_page_count" to 4,
         "home_apps_p_3" to "a/b\nc/d", "hidden_apps" to setOf("a/b", "c/d"), "app_drawer_enabled" to false,
-        "draw_custom_templates" to "x".repeat(70000), "widget_note" to "কাজ 🗒"
+        "gesture_sensitivity" to 2, "draw_custom_templates" to "x".repeat(70000), "widget_note" to "কাজ 🗒"
     )
     private fun encode(settings: Map<String, *>, photo: ByteArray? = null): ByteArray {
         val buffer = ByteArrayOutputStream()

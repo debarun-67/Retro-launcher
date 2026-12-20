@@ -48,8 +48,11 @@ data class WidgetSpec(
     val supportedSizes: List<WidgetSize>,
 )
 
+private val faceTypes = ClockFaces.specs.map { it.type }.toSet()
+
 object WidgetCatalog {
-    val ALL: List<WidgetSpec> = listOf(
+    val clocks = ClockFaces.specs
+    private val legacy = listOf(
         WidgetSpec("clock_digital", "Digital Clock", "Framed HH:mm & date readout", listOf(WidgetSize.COMPACT, WidgetSize.WIDE, WidgetSize.LARGE)),
         WidgetSpec("clock_minimal", "Minimal Clock", "Inverted date chip & clean time", listOf(WidgetSize.COMPACT, WidgetSize.WIDE, WidgetSize.LARGE)),
         WidgetSpec("clock_analog", "Analog Clock", "Precision dial with 60 ticks", listOf(WidgetSize.COMPACT, WidgetSize.WIDE, WidgetSize.LARGE)),
@@ -68,7 +71,16 @@ object WidgetCatalog {
         WidgetSpec("note", "Quick Note", "Ruled retro memo pad", listOf(WidgetSize.WIDE, WidgetSize.LARGE)),
     )
 
-    fun find(type: String): WidgetSpec? = ALL.firstOrNull { it.type == type }
+    val daily = listOf(
+        legacy.first { it.type == "weather" },
+        legacy.first { it.type == "battery" },
+        WidgetSpec("music", "Now playing", "Tap for player controls", WidgetSize.entries.toList()),
+        legacy.first { it.type == "calendar" },
+        WidgetSpec("month_grid", "Month grid", "Monday first · today highlighted", listOf(WidgetSize.LARGE))
+    ) + legacy.filterNot { it.type.startsWith("clock_") || it.type in setOf("weather", "battery", "calendar") }
+    val ALL = daily + clocks
+
+    fun find(type: String): WidgetSpec? = ALL.firstOrNull { it.type == type } ?: legacy.firstOrNull { it.type == type }
 }
 
 data class ResolvedWidgetBox(
@@ -201,7 +213,9 @@ object HomeLayoutMath {
                     val slackY = (availH - wh).coerceAtLeast(0f)
                     val l = leftBound + slackX * w.normX
                     val t = emptyTop + slackY * w.normY
-                    placed.add(ResolvedWidgetBox(w, l, t, l + ww, t + wh))
+                    if (placed.any { l < it.right - 1 && l + ww > it.left + 1 && t < it.bottom - 1 && t + wh > it.top + 1 }) {
+                        unpositioned.add(w)
+                    } else placed.add(ResolvedWidgetBox(w, l, t, l + ww, t + wh))
                 }
             } else {
                 unpositioned.add(w)
@@ -262,6 +276,8 @@ object HomeLayoutMath {
  * and identical live preview rendering inside WidgetPreviewScreen.
  */
 class HomeWidgetsRenderer(
+    private val media: com.retro.launcher.data.MediaState,
+    private val openMedia: () -> Unit,
     private val context: Context,
     private val host: LauncherHost,
     private val prefs: Prefs,
@@ -315,6 +331,7 @@ class HomeWidgetsRenderer(
         nowMillis: Long,
         editMode: Boolean,
         draggingWidgetId: String?,
+        dragRect: RectF,
         hitsOut: MutableList<PlacedHit>,
     ) {
         val visibleWidgets = widgets.filter { editMode || isWidgetVisibleOnHome(it) }
@@ -338,7 +355,7 @@ class HomeWidgetsRenderer(
         }
         val dragged = resolved.firstOrNull { it.widget.id == draggingWidgetId }
         if (dragged != null) {
-            val r = RectF(dragged.left, dragged.top, dragged.right, dragged.bottom)
+            val r = RectF(dragRect)
             drawSingleWidget(canvas, dragged.widget, r, nowMillis, editMode, isDragged = true, isPreview = false)
             hitsOut.add(PlacedHit(r, dragged.widget, margin, emptyTop, margin + contentW, emptyBot))
         }
@@ -374,7 +391,12 @@ class HomeWidgetsRenderer(
         } else {
             -1
         }
-        when (w.type) {
+        if (w.design != 0 && WidgetCatalog.daily.any { it.type == w.type }) {
+            drawDailyDesign(canvas, w, r, now)
+        } else when (w.type) {
+            "music" -> drawMusic(canvas, r)
+            "month_grid" -> drawMonth(canvas, r, now)
+            in faceTypes -> ClockFaces.draw(canvas, r, w.type, now)
             "clock_digital" -> drawDigitalClock(canvas, r, w.size, now)
             "clock_minimal" -> drawMinimalClock(canvas, r, w.size, now)
             "clock_analog" -> drawAnalogClock(canvas, r, w.size, now)
@@ -461,6 +483,125 @@ class HomeWidgetsRenderer(
                 }
             }
         }
+    }
+
+    private data class Readout(val tag: String, val value: String, val detail: String, val level: Float? = null)
+
+    private fun drawDailyDesign(c: Canvas, w: WidgetPlacement, r: RectF, now: Long) {
+        val data = when (w.type) {
+            "weather", "weather_detailed" -> Readout("SKY", weather.formattedTemperature().ifBlank { "--" },
+                weather.conditionLabel() + "  " + weather.formattedShortTemp(prefs.weatherHighC) + "/" + weather.formattedShortTemp(prefs.weatherLowC))
+            "battery" -> Readout("PWR", "${statusInfo.batteryPct}%", if (statusInfo.batteryCharging) "CHARGING" else "BATTERY", statusInfo.batteryPct / 100f)
+            "music" -> Readout(if (media.playing) "PLAY" else "TAPE", media.title.ifBlank { "Music" },
+                media.artist.ifBlank { "Tap for player" }, if (media.durationMs > 0) media.currentPositionMs().toFloat()/media.durationMs else null)
+            "calendar", "month_grid" -> {
+                val date = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                Readout(date.dayOfWeek.name.take(3), "${date.dayOfMonth} ${date.month.name.take(3)}", monthFmt.format(Date(now)), date.dayOfMonth.toFloat()/date.lengthOfMonth())
+            }
+            "earphones" -> {
+                val device = statusInfo.btDevices.firstOrNull()
+                val pct = device?.batteryPct?.takeIf { it >= 0 }
+                Readout("BT", pct?.let { "$it%" } ?: "--", device?.name ?: "Earphones", pct?.div(100f))
+            }
+            "health" -> Readout("WALK", steps.formatted(), "STEPS TODAY", steps.effectiveTodaySteps()/10000f)
+            "screen_time" -> Readout("USE", screenTime.formatted(), "SCREEN TIME")
+            "alarm" -> Readout("BELL", if (statusInfo.alarmSet) alarmFmt.format(Date(statusInfo.nextAlarmTriggerMs)) else "Off", "NEXT ALARM")
+            "storage" -> {
+                val (used, label) = readStorageSummary()
+                Readout("DISK", label, "RAM " + readRamSummary().second, used)
+            }
+            "network" -> Readout("NET", if (statusInfo.wifiConnected) "Wi-Fi" else statusInfo.simNetworkLabel.ifBlank { "Offline" }, if (statusInfo.dndActive) "DND ON" else "DND OFF")
+            "focus_timer" -> {
+                val running = prefs.focusTimerEndMs > now
+                val seconds = ((if (running) prefs.focusTimerEndMs - now else prefs.focusTimerRemainingMs) + 999)/1000
+                Readout("POMO", String.format(Locale.US, "%02d:%02d", seconds/60, seconds%60), if (running) "RUNNING" else "PAUSED", seconds/1500f)
+            }
+            else -> Readout("MEMO", prefs.widgetNoteText.substringBefore('\n').ifBlank { "Tap to write" }, prefs.widgetNoteText.substringAfter('\n', "Quick note").substringBefore('\n'))
+        }
+        val ticket = w.design == 1
+        val pad = Theme.dp(7f)
+        val l = r.left + pad
+        val t = r.top + pad
+        val width = r.width() - 2*pad
+        val height = r.height() - 2*pad
+        val tagW = min(width * 0.31f, Theme.dp(62f))
+        val left = if (ticket) l + tagW + pad else l
+        val span = width - (left-l)
+        val ink = if (ticket) Theme.fg else Theme.bg
+        val size = min(height * 0.34f, Theme.dp(32f))
+        fun line(label: String, x: Float, y: Float, maxW: Float, font: Float, color: Int) {
+            Fonts.applyMono(textPaint, font, color)
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize *= (maxW / textPaint.measureText(label).coerceAtLeast(1f)).coerceIn(0.65f,1f)
+            val fit = TextUtils.ellipsize(label, textPaint, maxW, TextUtils.TruncateAt.END)
+            c.drawText(fit.toString(), x, y - (textPaint.ascent()+textPaint.descent())/2, textPaint)
+        }
+        if (ticket) {
+            c.drawRect(l,t,l+tagW,t+height,Theme.fgPaint)
+            line(data.tag,l+tagW/2,r.centerY(),tagW-4,Theme.dp(14f),Theme.bg)
+            repeat(5) { i ->
+                c.drawCircle(l+tagW*(i+1)/6,t+height-pad,Theme.dp(1.2f),Theme.bgPaint)
+            }
+        } else {
+            c.drawRect(l,t,l+width,t+height,Theme.fgPaint)
+            line("[ ${data.tag} ]",r.centerX(),t+height*0.14f,width-pad,Theme.dp(10f),ink)
+        }
+        line(data.value,left+span/2,t+height*(if(ticket) 0.38f else 0.45f),span-pad,size,ink)
+        line(data.detail,left+span/2,t+height*0.74f,span-pad,Theme.dp(11f),ink)
+        data.level?.let { fraction ->
+            val step = (span-pad)/16
+            repeat(16) { i ->
+                val x = left+pad/2+i*step
+                val bar = if (i < (fraction*16).roundToInt()) height*0.06f else 1f
+                c.drawRect(x,t+height*0.94f-bar,x+step*0.77f,t+height*0.94f,if(ticket) Theme.fgPaint else Theme.bgPaint)
+            }
+        }
+        textPaint.textAlign = Paint.Align.LEFT
+    }
+
+    private fun drawMusic(canvas: Canvas, r: RectF) {
+        val pad = Theme.dp(10f)
+        val left = r.left + pad
+        val width = r.width() - 2 * pad
+        val y = r.centerY()
+        val access = media.active || host.isNotificationListenerEnabled()
+        fun line(label: String, offset: Float, size: Float, color: Int) {
+            Fonts.applyMono(textPaint, Theme.dp(size), color)
+            textPaint.textAlign = Paint.Align.LEFT
+            val fit = TextUtils.ellipsize(label, textPaint, width, TextUtils.TruncateAt.END)
+            canvas.drawText(fit.toString(), left, y + Theme.dp(offset), textPaint)
+        }
+        line(if (media.playing) ">> PLAYING" else if (media.active) "II PAUSED" else "AUDIO", -19f, 10f, Theme.dim)
+        line(media.title.ifBlank { if (access) "Open music" else "Allow access" }, -1f, 14f, Theme.fg)
+        line(if (!access) "Notification access" else media.artist.ifBlank { "Music player" }, 14f, 11f, Theme.dim)
+        val progress = if (media.durationMs > 0) media.currentPositionMs().toFloat() / media.durationMs else 0f
+        drawSegmentedBar(canvas, left, y + Theme.dp(24f), width, progress.coerceIn(0f, 1f), 16)
+    }
+
+    private fun drawMonth(canvas: Canvas, r: RectF, now: Long) {
+        val date = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val offset = date.withDayOfMonth(1).dayOfWeek.value - 1
+        val col = (r.width() - Theme.dp(16f)) / 7
+        val row = (r.height() - Theme.dp(10f)) / 8
+        fun label(value: String, x: Float, index: Int, color: Int) {
+            Fonts.applyMono(textPaint, row * 0.75f, color)
+            textPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(value, x, r.top + Theme.dp(5f) + (index + 0.76f) * row, textPaint)
+        }
+        label("${date.month}  ${date.year}", r.centerX(), 0, Theme.fg)
+        "MTWTFSS".forEachIndexed { i, ch -> label(ch.toString(), r.centerX() + (i-3)*col, 1, Theme.dim) }
+        for (day in 1..date.lengthOfMonth()) {
+            val cell = offset + day - 1
+            val x = r.centerX() + (cell % 7 - 3) * col
+            val index = 2 + cell / 7
+            val today = date.dayOfMonth == day
+            if (today) {
+                val y = r.top + Theme.dp(5f) + index * row
+                canvas.drawRect(x-row, y, x+row, y+row, Theme.fgPaint)
+            }
+            label(day.toString(), x, index, if (today) Theme.bg else Theme.fg)
+        }
+        textPaint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawDigitalClock(canvas: Canvas, r: RectF, sz: WidgetSize, now: Long) {
@@ -1192,6 +1333,16 @@ class HomeWidgetsRenderer(
 
     fun onWidgetTap(w: WidgetPlacement) {
         when (w.type) {
+            "music" -> when {
+                media.active -> openMedia()
+                !host.isNotificationListenerEnabled() -> host.openNotificationListenerSettings()
+                else -> try {
+                    context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(context, "Start playback in a music app", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            in faceTypes -> launchClockApp()
             "clock_digital", "clock_minimal", "clock_analog", "alarm", "clock_world" -> launchClockApp()
             "earphones", "battery" -> {
                 if (!statusInfo.hasBluetoothPermission()) {
@@ -1212,7 +1363,7 @@ class HomeWidgetsRenderer(
             }
             "screen_time" -> host.openInsights()
             "weather", "weather_detailed" -> weather.refreshIfStale(force = true) { onRequestInvalidate() }
-            "calendar" -> {
+            "calendar", "month_grid" -> {
                 try {
                     context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } catch (_: Exception) {
@@ -1259,17 +1410,21 @@ class HomeWidgetsRenderer(
     }
 
     fun onWidgetLongPress(w: WidgetPlacement): Boolean {
-        if (w.type == "health") {
-            host.openHealthApp()
-            return true
-        }
-        if (w.type == "focus_timer") {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (w.type == "health") actions.add("Open health app" to { host.openHealthApp() })
+        if (w.type == "focus_timer") actions.add("Reset timer" to {
             prefs.focusTimerEndMs = 0L
             prefs.focusTimerRemainingMs = 25L * 60_000L
             onRequestInvalidate()
-            return true
-        }
-        return false
+        })
+        actions.add("Remove widget" to {
+            prefs.widgetPlacements = prefs.widgetPlacements.filterNot { it.id == w.id }
+            host.syncHomeStatusListeners()
+            onRequestInvalidate()
+        })
+        actions.add("Cancel" to {})
+        host.showActionOverlay(WidgetCatalog.find(w.type)?.title ?: "Widget", actions)
+        return true
     }
 
     private fun launchClockApp() {

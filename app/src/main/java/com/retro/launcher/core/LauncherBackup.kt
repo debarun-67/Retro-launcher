@@ -20,6 +20,7 @@ object LauncherBackup {
         "draw_shortcuts_map", "draw_custom_templates", "palette_1", "palette_2", "palette_3",
     ) + (1..4).map { "home_apps_p_$it" }
     private val integers = mapOf(
+        "gesture_sensitivity" to 0..2,
         "home_style_strength" to 0..2, "tint" to 0..10, "contrast" to 0..10, "home_page_count" to 2..5,
         "w_def_bg" to 0..2, "w_def_border" to 0..2, "w_def_vis" to 0..2, "lib_cols" to 2..3,
     )

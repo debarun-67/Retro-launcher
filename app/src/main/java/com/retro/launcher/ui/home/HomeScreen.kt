@@ -1,6 +1,8 @@
 package com.retro.launcher.ui.home
 
 import com.retro.launcher.core.PersonalWallpaper
+import com.retro.launcher.core.HandCommands
+import com.retro.launcher.data.HandCamera
 import android.content.Context
 import com.retro.launcher.ui.appendSamples
 import android.graphics.Bitmap
@@ -93,6 +95,8 @@ class HomeScreen(
     private val fadedBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private val widgetsRenderer = HomeWidgetsRenderer(
+        media = mediaState,
+        openMedia = ::openExpandedMedia,
         context = context,
         host = host,
         prefs = prefs,
@@ -113,8 +117,10 @@ class HomeScreen(
     private var totalDrawerAppsCount: Int = 0
     private var activeWidgets: List<WidgetPlacement> = emptyList()
 
-    private var islandArtSrc: Bitmap? = null
-    private var islandMonoArt: Bitmap? = null
+    private val coverPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val coverClip = Path()
+    private val coverRect = RectF()
+
     private val islandTriPath = Path()
 
     // Paging state
@@ -155,6 +161,8 @@ class HomeScreen(
     private var dragItemCurX = 0f
     private var dragItemCurY = 0f
     private var draggingWidgetId: String? = null
+    private val dragRect = RectF()
+    private val widgetOrigin = RectF()
     private var dragWidgetOffX = 0f
     private var dragWidgetOffY = 0f
 
@@ -166,6 +174,106 @@ class HomeScreen(
     private val hintRect = RectF()
     private val defaultBannerRect = RectF()
     private val searchRect = RectF()
+    private val handRect = RectF()
+    private var hands: HandCamera? = null
+    private var handPrompt = "PALM"
+    private var pendingHandStart = false
+    private var homeVisible = false
+    private var handTap = false
+    private val handTimeout = Runnable { stopHands() }
+
+    fun stopHands() {
+        pendingHandStart = false
+        removeCallbacks(handTimeout)
+        hands?.close()
+        hands = null
+        handPrompt = "PALM"
+        invalidate()
+    }
+
+    fun onCameraGranted() {
+        pendingHandStart = true
+        startHandsIfVisible()
+    }
+
+    private fun startHandsIfVisible() {
+        if (!pendingHandStart || !homeVisible || !hasWindowFocus() || !prefs.handButtonEnabled) return
+        pendingHandStart = false
+        if (hands != null) return
+        val rotation = (display?.rotation ?: 0) * 90
+        val camera = HandCamera(context, rotation, prefs.handBindings, prefs.qrPaymentsOnly,
+            prefs.qrApp, onResult = { prompt, action, appKey, payment ->
+            handPrompt = prompt
+            invalidate()
+            if (action != null && homeVisible && hasWindowFocus() && !isEditActive() &&
+                dragAxis == DragAxis.NONE && drawStrokes.isEmpty() && velocityTracker == null) {
+                removeCallbacks(handTimeout)
+                postDelayed(handTimeout, HandCommands.IDLE_MS)
+                when (action) {
+                    HandCommands.Action.NEXT -> snapToPage(currentPage + 1)
+                    HandCommands.Action.PREVIOUS -> snapToPage(currentPage - 1)
+                    HandCommands.Action.APPS -> if (prefs.appDrawerEnabled) onOpenDrawer() else snapToPage(foldersPageIdx())
+                    HandCommands.Action.SEARCH -> onOpenSearch()
+                    HandCommands.Action.HOME -> snapToPage(0)
+                    HandCommands.Action.SETTINGS -> onOpenSettings()
+                    HandCommands.Action.INSIGHTS -> host.openInsights()
+                    HandCommands.Action.STOP -> stopHands()
+                    HandCommands.Action.APP -> {
+                        stopHands()
+                        val target = appRepo.findByKey(appKey)
+                        if (target != null && payment != null) openUpi(target, payment)
+                        else if (target != null) host.launchApp(target)
+                        else android.widget.Toast.makeText(context, "Choose an installed app in Hand gestures", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }, onError = { message ->
+            stopHands()
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+        })
+        hands = camera
+        camera.start()
+        postDelayed(handTimeout, HandCommands.IDLE_MS)
+        invalidate()
+    }
+
+    private fun openUpi(target: AppEntry, payment: String) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(payment))
+            .setPackage(target.packageName)
+        val opened = if (target.user != android.os.Process.myUserHandle()) false else try {
+            context.startActivity(intent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+        if (!opened) android.widget.Toast.makeText(context,
+            "Choose a UPI app in this profile under Hand gestures", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun toggleHands() {
+        if (hands != null) return stopHands()
+        if (!prefs.handButtonEnabled) return
+        if (isEditActive()) {
+            android.widget.Toast.makeText(context, "Finish editing Home first", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (context.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            host.requestHandCamera()
+        } else onCameraGranted()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) startHandsIfVisible() else stopHands()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopHands()
+        super.onDetachedFromWindow()
+    }
+
     private val lockPillRect = RectF()
     private val unlockBannerRect = RectF()
 
@@ -269,10 +377,14 @@ class HomeScreen(
     }
 
     override fun onShow() {
+        homeVisible = true
+        startHandsIfVisible()
         refreshData()
     }
 
     override fun onHide() {
+        homeVisible = false
+        stopHands()
         clearLongPress()
         removeCallbacks(autoRelockRunnable)
         removeCallbacks(idleRelockRunnable)
@@ -312,8 +424,6 @@ class HomeScreen(
 
     override fun onThemeChanged() {
         MonochromeLogos.clearIfThemeChanged()
-        islandArtSrc = null
-        islandMonoArt = null
         prewarmVisibleFolders()
         invalidate()
     }
@@ -457,15 +567,27 @@ class HomeScreen(
 
         // 1. Clean Bottom Anchor (Search bar styled per active retro HomeDesign)
         var anchorBotY = h - bottomInset - Theme.dp(14f)
-        if (prefs.homeSearchEnabled) {
-            val searchH = Theme.dp(42f)
-            val searchTop = anchorBotY - searchH
-            searchRect.set(margin, searchTop, w - margin, anchorBotY)
-            RetroHomeRenderer.drawRetroSearchBar(canvas, searchRect, Theme.homeDesign.chrome, totalDrawerAppsCount, textPaint, drawPaint)
-            anchorBotY = searchTop - Theme.dp(10f)
-        } else {
-            searchRect.setEmpty()
+        val showHand = prefs.handButtonEnabled
+        val searchTop = anchorBotY - Theme.dp(42f)
+        handRect.setEmpty()
+        if (showHand) {
+            val left = if (prefs.homeSearchEnabled) w-margin-Theme.dp(66f) else w/2-Theme.dp(33f)
+            handRect.set(left, searchTop, left+Theme.dp(66f), anchorBotY)
+            val active = hands != null
+            canvas.drawRect(handRect, if (active) Theme.fgPaint else Theme.bgPaint)
+            DrawKit.drawCrispBorder(canvas, left, searchTop, handRect.right, anchorBotY, Theme.borderPx, Theme.fgStrokePaint)
+            Fonts.applyPixel(textPaint, Theme.dp(10f), if (active) Theme.bg else Theme.fg, 0.04f)
+            textPaint.textAlign = Paint.Align.CENTER
+            val label = if (active) handPrompt else "HAND"
+            Fonts.drawPixelText(canvas, label, handRect.centerX(), handRect.centerY() - (textPaint.ascent()+textPaint.descent())/2, textPaint)
+            textPaint.textAlign = Paint.Align.LEFT
         }
+        if (prefs.homeSearchEnabled) {
+            searchRect.set(margin, searchTop, if (showHand) handRect.left - Theme.dp(9f) else w - margin, anchorBotY)
+            val count = if (searchRect.width() < Theme.dp(238f)) 0 else totalDrawerAppsCount
+            RetroHomeRenderer.drawRetroSearchBar(canvas, searchRect, Theme.homeDesign.chrome, count, textPaint, drawPaint)
+        } else searchRect.setEmpty()
+        if (prefs.homeSearchEnabled || showHand) anchorBotY = searchTop - Theme.dp(10f)
 
         // 2. Page Dots + subtle Lock/Unlock sign when multi-tab / widgets / edit mode active
         val showLockIndicator = prefs.multiPageEnabled || activeWidgets.isNotEmpty() || prefs.homeEditEnabled
@@ -630,12 +752,14 @@ class HomeScreen(
         val artX = left + Theme.dp(8f)
         val artY = mediaIslandRect.centerY() - artSz * 0.5f
         val rawArt = mediaState.artBitmap
-        if (rawArt != null) {
-            if (rawArt !== islandArtSrc || islandMonoArt == null) {
-                islandArtSrc = rawArt
-                islandMonoArt = MonochromeLogos.toMonochromeArt(rawArt, artSz)
-            }
-            islandMonoArt?.let { canvas.drawBitmap(it, artX, artY, fadedBitmapPaint) }
+        if (rawArt != null && !rawArt.isRecycled) {
+            coverRect.set(artX, artY, artX + artSz, artY + artSz)
+            coverClip.rewind()
+            coverClip.addOval(coverRect, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(coverClip)
+            canvas.drawBitmap(rawArt, null, coverRect, coverPaint)
+            canvas.restore()
         } else {
             val musicBmp = Icons.getBitmap("", mediaState.title, "music", artSz)
             canvas.drawBitmap(musicBmp, artX, artY, bitmapPaint)
@@ -1136,6 +1260,7 @@ class HomeScreen(
                 nowMillis = now,
                 editMode = editMode,
                 draggingWidgetId = draggingWidgetId,
+                dragRect = dragRect,
                 hitsOut = hits,
             )
             if (recordHits) {
@@ -1207,13 +1332,34 @@ class HomeScreen(
         }
     }
 
+    private fun navigateFromStroke(stroke: List<DrawGestureRecognizer.StrokePt>): Boolean {
+        if (pageMaxScrollY[currentPage] <= 0.5f && prefs.appDrawerEnabled &&
+            DrawGestureRecognizer.isUpwardDrawerSwipe(stroke, Theme.dp(56f))) {
+            drawStrokes.clear()
+            invalidate()
+            onOpenDrawer()
+            return true
+        }
+        if (totalPageCount() > 1) {
+            val dir = DrawGestureRecognizer.isHorizontalPageSwipe(stroke, width * 0.16f)
+            if (dir != 0) {
+                drawStrokes.clear()
+                snapToPage(downPage + dir, animate = true)
+                return true
+            }
+        }
+        return false
+    }
+
     private fun finalizeDrawStrokes() {
         removeCallbacks(pendingDrawFinalizeRunnable)
         if (drawStrokes.isEmpty()) return
         val copy = drawStrokes.map { it.toList() }
         drawStrokes.clear()
         val shortcuts = prefs.drawShortcuts
-        val match = DrawGestureRecognizer.recognize(copy, shortcuts.keys, prefs.customDrawTemplates, prefs.preciseGestures)
+        val match = DrawGestureRecognizer.recognize(copy, shortcuts.keys, prefs.customDrawTemplates, sensitivity = prefs.gestureSensitivity)
+        if (copy.size == 1 && (match == null || match.letter == "I" || shortcuts[match.letter].isNullOrBlank()) &&
+            navigateFromStroke(copy.first())) return
         if (match != null && !shortcuts[match.letter].isNullOrBlank()) {
             val launched = appRepo.launchDrawShortcut(
                 letter = match.letter,
@@ -1228,6 +1374,10 @@ class HomeScreen(
                 removeCallbacks(clearDrawToastRunnable)
                 postDelayed(clearDrawToastRunnable, 1100L)
             }
+        } else {
+            drawToastText = if (match == null) "NO CLEAR MATCH" else "${match.letter.take(12)} · UNASSIGNED"
+            removeCallbacks(clearDrawToastRunnable)
+            postDelayed(clearDrawToastRunnable, 800L)
         }
         invalidate()
     }
@@ -1458,10 +1608,82 @@ class HomeScreen(
         }
     }
 
+    private fun moveWidget(x: Float, y: Float) {
+        val hit = activeWidgetHits.firstOrNull { it.widget.id == draggingWidgetId } ?: return
+        dragRect.set(hit.rect)
+        dragRect.offsetTo(
+            (x - dragWidgetOffX).coerceIn(hit.emptyLeft, max(hit.emptyLeft, hit.emptyRight - hit.rect.width())),
+            (y + pageScrollY[currentPage] - dragWidgetOffY).coerceIn(hit.emptyTop, max(hit.emptyTop, hit.emptyBot - hit.rect.height()))
+        )
+    }
+
+    private fun dropWidget() {
+        val hit = activeWidgetHits.firstOrNull { it.widget.id == draggingWidgetId } ?: return
+        val others = activeWidgetHits.filter { it.widget.id != draggingWidgetId }
+        val w = dragRect.width()
+        val h = dragRect.height()
+        val gap = Theme.dp(10f)
+        // A full row still allows two equal-sized widgets to trade places.
+        val swap = others.firstOrNull {
+            it.widget.size == hit.widget.size && it.rect.contains(dragRect.centerX(), dragRect.centerY()) &&
+                abs(it.rect.width() - w) < 1f && abs(it.rect.height() - h) < 1f
+        }
+        val xs = mutableListOf(dragRect.left, hit.emptyLeft, hit.emptyRight - w)
+        val ys = mutableListOf(dragRect.top, hit.emptyTop, hit.emptyBot - h)
+        for (other in others) {
+            xs.add(other.rect.right + gap)
+            xs.add(other.rect.left - w - gap)
+            ys.add(other.rect.bottom + gap)
+            ys.add(other.rect.top - h - gap)
+        }
+        var best = Float.POSITIVE_INFINITY
+        val target = RectF()
+        for (left in xs) for (top in ys) {
+            if (left < hit.emptyLeft - 0.5f || left+w > hit.emptyRight+0.5f ||
+                top < hit.emptyTop - 0.5f || top+h > hit.emptyBot+0.5f) continue
+            val dx = left - dragRect.left
+            val dy = top - dragRect.top
+            if (dx*dx + dy*dy >= best) continue
+            if (others.any { left < it.rect.right-1 && left+w > it.rect.left+1 &&
+                    top < it.rect.bottom-1 && top+h > it.rect.top+1 }) continue
+            target.set(left, top, left+w, top+h)
+            best = dx*dx + dy*dy
+        }
+        if (swap != null) target.set(swap.rect)
+        else if (!best.isFinite()) return
+        // Pin visible neighbours too so automatic packing cannot move them on release.
+        val hits = activeWidgetHits.associateBy { it.widget.id }
+        activeWidgets = prefs.widgetPlacements.map { item ->
+            val box = hits[item.id] ?: return@map item
+            val r = when (item.id) {
+                draggingWidgetId -> target
+                swap?.widget?.id -> widgetOrigin
+                else -> box.rect
+            }
+            val slackX = max(1f, box.emptyRight - box.emptyLeft - r.width())
+            val slackY = max(1f, box.emptyBot - box.emptyTop - r.height())
+            item.copy(normX = ((r.left-box.emptyLeft)/slackX).coerceIn(0f,1f),
+                normY = ((r.top-box.emptyTop)/slackY).coerceIn(0f,1f))
+        }
+        prefs.widgetPlacements = activeWidgets
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val x = event.x
         val y = event.y
         val totPages = totalPageCount()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            handTap = handRect.contains(x, y)
+            if (handTap) {
+                removeCallbacks(pendingDrawFinalizeRunnable)
+                drawStrokes.clear()
+            } else if (hands != null) stopHands()
+        }
+        if (handTap) {
+            if (event.actionMasked == MotionEvent.ACTION_UP && handRect.contains(x, y)) toggleHands()
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.actionMasked == MotionEvent.ACTION_UP) handTap = false
+            return true
+        }
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1510,6 +1732,7 @@ class HomeScreen(
                             downWidgetIndex = activeWidgetHits.indexOfFirst { it.rect.contains(x, contentY) }
                             if (downWidgetIndex >= 0) {
                                 val hit = activeWidgetHits[downWidgetIndex]
+                                widgetOrigin.set(hit.rect)
                                 dragWidgetOffX = x - hit.rect.left
                                 dragWidgetOffY = contentY - hit.rect.top
                             }
@@ -1613,32 +1836,15 @@ class HomeScreen(
                 }
 
                 if (dragAxis == DragAxis.DRAG_WIDGET) {
-                    val p = currentPage.coerceIn(0, homeTabCount() - 1)
-                    val targetId = draggingWidgetId
-                    val hit = if (targetId != null) activeWidgetHits.firstOrNull { it.widget.id == targetId } else null
-                    if (hit != null) {
-                        val contentY = y + pageScrollY[p]
-                        val newL = x - dragWidgetOffX
-                        val newT = contentY - dragWidgetOffY
-                        val slackX = ((hit.emptyRight - hit.emptyLeft) - hit.rect.width()).coerceAtLeast(0f)
-                        val slackY = ((hit.emptyBot - hit.emptyTop) - hit.rect.height()).coerceAtLeast(0f)
-                        val newNormX = if (slackX > 1f) ((newL - hit.emptyLeft) / slackX).coerceIn(0f, 1f) else 0f
-                        val newNormY = if (slackY > 1f) ((newT - hit.emptyTop) / slackY).coerceIn(0f, 1f) else 0f
-
-                        val updated = prefs.widgetPlacements.map { w ->
-                            if (w.id == targetId) w.copy(normX = newNormX, normY = newNormY) else w
-                        }
-                        prefs.widgetPlacements = updated
-                        activeWidgets = updated
-                    }
+                    moveWidget(x, y)
                     invalidate()
                     return true
                 }
 
                 if (!suppressTap && (abs(dxDown) > touchSlop || abs(dyDown) > touchSlop)) {
                     suppressTap = true
-                    clearLongPress()
-                    // Unlocked / Home Edit drag initiation for apps & widgets
+                    // Cancel the timer without clearing the touched app or widget.
+                    removeCallbacks(longPressRunnable)
                     if (isEditActive() && currentPage < homeTabCount()) {
                         if (downAppIndex in activeAppHits.indices) {
                             draggingAppIdx = downAppIndex
@@ -1652,6 +1858,7 @@ class HomeScreen(
                         if (downWidgetIndex in activeWidgetHits.indices) {
                             draggingWidgetId = activeWidgetHits[downWidgetIndex].widget.id
                             dragAxis = DragAxis.DRAG_WIDGET
+                            moveWidget(x, y)
                             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             invalidate()
                             return true
@@ -1660,6 +1867,8 @@ class HomeScreen(
                 }
 
                 if (dragAxis == DragAxis.NONE) {
+                    // Horizontal paging has a lower threshold than drag initiation.
+                    if (isEditActive() && !suppressTap && (downAppIndex >= 0 || downWidgetIndex >= 0)) return true
                     if (downInEmptyDrawPad && (abs(dxDown) > touchSlop || abs(dyDown) > touchSlop)) {
                         val s = ArrayList<DrawGestureRecognizer.StrokePt>()
                         s.add(DrawGestureRecognizer.StrokePt(downX, downY))
@@ -1724,7 +1933,6 @@ class HomeScreen(
                     dragAxis = DragAxis.NONE
                     suppressTap = false
                     downInEmptyDrawPad = false
-                    val p = currentPage.coerceIn(0, pageScrollY.lastIndex)
                     val cur = drawStrokes.lastOrNull()
                     if (cur != null) {
                         val endPt = if (cur.size == 1 && kotlin.math.hypot(x - cur[0].x, y - cur[0].y) < 2f) {
@@ -1734,26 +1942,19 @@ class HomeScreen(
                         }
                         cur.add(endPt)
                     }
+                    val keys = prefs.drawShortcuts.keys
+                    val samples = prefs.customDrawTemplates
+                    val extend = DrawGestureRecognizer.shouldWaitForExtendedStroke(drawStrokes, keys, samples)
+                    // A short crossbar can start a letter. Reserve fast, long flicks for navigation.
                     if (drawStrokes.size == 1) {
-                        val s0 = drawStrokes[0]
-                        if (pageMaxScrollY[p] <= 0.5f && prefs.appDrawerEnabled && DrawGestureRecognizer.isUpwardDrawerSwipe(s0, Theme.dp(56f))) {
-                            drawStrokes.clear()
-                            invalidate()
-                            onOpenDrawer()
-                            return true
-                        }
-                        if (totPages > 1) {
-                            val hDir = DrawGestureRecognizer.isHorizontalPageSwipe(s0, width * 0.16f)
-                            if (hDir != 0) {
-                                drawStrokes.clear()
-                                snapToPage(downPage + hDir, animate = true)
-                                return true
-                            }
-                        }
+                        val first = drawStrokes.first()
+                        val travel = kotlin.math.hypot(x - downX, y - downY)
+                        val flick = event.eventTime - event.downTime < 190 && travel > width * 0.33f
+                        if ((!extend || flick) && navigateFromStroke(first)) return true
                     }
-                    if (DrawGestureRecognizer.shouldWaitForExtendedStroke(drawStrokes, prefs.drawShortcuts.keys, prefs.customDrawTemplates)) {
+                    if (extend) {
                         removeCallbacks(pendingDrawFinalizeRunnable)
-                        postDelayed(pendingDrawFinalizeRunnable, 650L)
+                        postDelayed(pendingDrawFinalizeRunnable, 480L)
                         invalidate()
                         return true
                     }
@@ -1762,13 +1963,17 @@ class HomeScreen(
                 }
 
                 if (dragAxis == DragAxis.DRAG_TAB || dragAxis == DragAxis.DRAG_APP || dragAxis == DragAxis.DRAG_WIDGET) {
+                    if (dragAxis == DragAxis.DRAG_WIDGET) {
+                        moveWidget(x, y)
+                        dropWidget()
+                    }
                     recycleTracker()
                     draggingTabIdx = -1
                     draggingAppIdx = -1
                     draggingWidgetId = null
                     dragAxis = DragAxis.NONE
                     suppressTap = false
-                    // Auto-saved continuously; auto-relock only when not permanently in Settings Home edit mode
+
                     scheduleDropAutoRelock()
                     invalidate()
                     return true
@@ -1900,7 +2105,9 @@ class HomeScreen(
                             return true
                         }
                         if (wIdx in activeWidgetHits.indices) {
-                            widgetsRenderer.onWidgetTap(activeWidgetHits[wIdx].widget)
+                            val widget = activeWidgetHits[wIdx].widget
+                            if (isEditActive()) widgetsRenderer.onWidgetLongPress(widget)
+                            else widgetsRenderer.onWidgetTap(widget)
                             return true
                         }
                         for (eHit in activeEmptyHits) {

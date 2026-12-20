@@ -33,6 +33,7 @@ interface LauncherHost {
     fun launchApp(app: AppEntry)
     fun openAppInfo(app: AppEntry)
     fun requestActivityRecognitionPermission()
+    fun requestHandCamera()
     fun requestBluetoothPermission()
     fun openUsageAccessSettings()
     fun openDndSettings()

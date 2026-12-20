@@ -241,7 +241,7 @@ class CoreLogicTest {
     fun widgetsAndFolders_codecAndCategories() {
         val list = listOf(
             WidgetPlacement("w1", "clock_digital", WidgetSize.COMPACT, 0),
-            WidgetPlacement("w2", "battery", WidgetSize.LARGE, 1, 0.25f, 0.75f, bgMode = 2, borderMode = 1, visibilityMode = 0),
+            WidgetPlacement("w2", "battery", WidgetSize.LARGE, 1, 0.25f, 0.75f, bgMode = 2, borderMode = 1, visibilityMode = 0, design = 2),
         )
         val encoded = WidgetCodec.encode(list)
         val decoded = WidgetCodec.decode(encoded)
@@ -301,6 +301,11 @@ class CoreLogicTest {
         assertEquals(2, placed.size) // Compact a & b sit side-by-side inside empty space; c excluded because no empty room
         assertEquals(0f, placed[0].left, 0.1f)
         assertEquals(155f, placed[1].left, 0.1f)
+        val pinned = WidgetPlacement("one", "weather", WidgetSize.COMPACT, 0, 0f, 0f)
+        val recovered = HomeLayoutMath.resolvePlacements(
+            listOf(pinned, pinned.copy(id = "two")), 0f, 300f, 100f, 200f, 10f
+        ) { 145f to 90f }
+        assertEquals(listOf(0f, 155f), recovered.map { it.left })
 
         assertEquals("Social", AppFolders.categorize("com.whatsapp", "WhatsApp", 0))
         assertEquals("Health", AppFolders.categorize("com.sec.android.app.shealth", "Samsung Health", 0))

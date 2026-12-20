@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.retro.launcher.core.ColorsMode
+import com.retro.launcher.core.HandCommands
 import com.retro.launcher.core.DrawGestureRecognizer
 import com.retro.launcher.core.FolderLogoStyle
 import com.retro.launcher.core.Fonts
@@ -89,6 +90,8 @@ open class CardSettingsScreen(
     private var lastY = 0f
 
     open var useBottomPlacementInPreviews: () -> Boolean = { false }
+
+    override fun onTimeTick() { if (sections.any { section -> section.rows.any { it is SettingRow.Nav && it.clockPreview != null } }) invalidate() }
 
     override fun onShow() {
         previewAlignBottom = useBottomPlacementInPreviews()
@@ -196,6 +199,47 @@ open class CardSettingsScreen(
         val rowH = Theme.rowHeight
         when (row) {
             is SettingRow.Nav -> {
+                if (row.clockPreview != null && row.quickAdd != null) {
+                    val end = topY + Theme.dp(90f)
+                    if (end < headerBottom() || topY > height) return end
+                    val cy = topY + Theme.dp(44f)
+                    val right = x + innerW
+                    val add = RectF(right - Theme.dp(46f), cy - Theme.dp(22f), right, cy + Theme.dp(22f))
+                    val boxW = minOf(innerW * 0.41f, Theme.dp(116f))
+                    val boxH = boxW * 0.60f
+                    val box = RectF(x, cy - boxH/2, x + boxW, cy + boxH/2)
+                    val (vw, vh) = when (row.clockPreview.size) {
+                        WidgetSize.COMPACT -> Theme.dp(154f) to Theme.dp(92f)
+                        WidgetSize.WIDE -> Theme.dp(310f) to Theme.dp(76f)
+                        WidgetSize.LARGE -> Theme.dp(310f) to Theme.dp(140f)
+                    }
+                    val scale = minOf(box.width()/vw, box.height()/vh)
+                    canvas.save()
+                    canvas.clipRect(box)
+                    canvas.translate(box.centerX()-vw*scale/2, box.centerY()-vh*scale/2)
+                    canvas.scale(scale, scale)
+                    host.drawWidgetPreview(canvas, row.clockPreview, RectF(0f, 0f, vw, vh), System.currentTimeMillis())
+                    canvas.restore()
+                    val tx = box.right + Theme.dp(9f)
+                    val available = (add.left - tx - Theme.dp(4f)).coerceAtLeast(1f)
+                    fun caption(value: String, size: Float, offset: Float, color: Int) {
+                        Fonts.applyMono(textPaint, Theme.dp(size), color)
+                        textPaint.textAlign = Paint.Align.LEFT
+                        textPaint.textSize *= minOf(1f, available / textPaint.measureText(value).coerceAtLeast(1f))
+                        canvas.drawText(value, tx, cy + Theme.dp(offset), textPaint)
+                    }
+                    caption(row.label, 14f, -2f, Theme.fg)
+                    caption(row.value(), 11f, 15f, Theme.dim)
+                    canvas.drawRect(add, Theme.fgPaint)
+                    Fonts.applyMono(textPaint, Theme.dp(24f), Theme.bg)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(if (row.alreadyAdded) "✓" else "+", add.centerX(), cy - (textPaint.ascent()+textPaint.descent())/2, textPaint)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    hitZones.add(HitZone(RectF(x, topY, add.left, end), row.onClick))
+                    hitZones.add(HitZone(add, row.quickAdd))
+                    DrawKit.drawDottedHLine(canvas, x, right, end - Theme.dp(2f), Theme.dottedStep, Theme.fgPaint)
+                    return end
+                }
                 val hasPreview = row.themeSwatch != null || row.stylePreviewId != null || row.homeDesignPreview != null || row.iconStylePreview != null
                 if (hasPreview) {
                     val prevRowH = Theme.dp(66f)
@@ -585,7 +629,7 @@ open class CardSettingsScreen(
  */
 object SettingsScreens {
     fun welcome(context: Context, host: LauncherHost, prefs: Prefs, repo: AppRepo) =
-        CardSettingsScreen(context, host, "GDRetro  /  2.0") {
+        CardSettingsScreen(context, host, "GDRetro  /  3.1") {
             listOf(
                 SettingSection("MAKE IT YOURS", listOf(
                     SettingRow.Nav("Choose a look", { Theme.activeSpec.label },
@@ -608,6 +652,97 @@ object SettingsScreens {
                 )),
             )
         }
+
+    private fun handSettings(context: Context, host: LauncherHost, prefs: Prefs, repo: AppRepo): CardSettingsScreen {
+        lateinit var screen: CardSettingsScreen
+        fun label(target: String?): String = when (HandCommands.action(target)) {
+            null -> "Off"
+            HandCommands.Action.APP -> repo.findByKey(target)?.displayLabel?.take(13) ?: "Missing app"
+            else -> HandCommands.action(target)!!.label
+        }
+        fun pick(key: String?) {
+            val current = if (key == null) prefs.qrApp else prefs.handBindings[key]
+            fun save(value: String?) {
+                if (key == null) prefs.qrApp = value
+                else {
+                    val next = prefs.handBindings.toMutableMap()
+                    if (value == null) next.remove(key) else next[key] = value
+                    prefs.handBindings = next
+                }
+                host.pop()
+            }
+            fun choice(name: String, value: String?) =
+                SettingRow.Nav(name, { if (current == value) "Active" else "" }, showChevron = false) { save(value) }
+            host.push(CardSettingsScreen(context, host, key?.let { HandCommands.title(it) } ?: "QR shortcut") {
+                val actions = mutableListOf(choice(if (key?.contains('+') == true) "Remove sequence" else "Off", null))
+                if (key != null) {
+                    HandCommands.Action.entries.filterNot { it == HandCommands.Action.APP }.forEach {
+                        actions.add(choice(it.label, it.name))
+                    }
+                }
+                listOf(SettingSection("ACTION", actions),
+                    SettingSection("OPEN APP", repo.allAppsSorted().map { choice(it.displayLabel, it.key) }))
+            })
+        }
+
+        screen = CardSettingsScreen(context, host, "Hand gestures") {
+            val bindings = prefs.handBindings
+            val combos = bindings.keys.filter { '+' in it }
+            val reserved = combos.map { it.substringBefore('+') }.toSet()
+            val singles = HandCommands.gestures.map { (key, name) ->
+                if (key in reserved) SettingRow.Nav(name, { "First pose" },
+                    "Remove sequences starting with this pose to use it alone.", showChevron = false) {}
+                else SettingRow.Nav(name, { label(bindings[key]) }) { pick(key) }
+            }
+            val custom = mutableListOf<SettingRow>(SettingRow.Nav("Add sequence", { "+" },
+                "Choose an unused first pose, then a different pose. Hold each for half a second after READY.") {
+                val starts = HandCommands.poses.keys.filter { first ->
+                    first !in bindings && HandCommands.poses.keys.any { it != first && "$first+$it" !in bindings }
+                }
+                if (starts.isEmpty()) {
+                    android.widget.Toast.makeText(context,"Set a pose to Off to free it for a sequence",android.widget.Toast.LENGTH_LONG).show()
+                } else host.showActionOverlay("First pose", starts.map { first ->
+                    HandCommands.title(first) to {
+                        val ends = HandCommands.poses.keys.filter { it != first && "$first+$it" !in bindings }
+                        host.showActionOverlay("Second pose", ends.map { second ->
+                            HandCommands.title(second) to { pick("$first+$second") }
+                        })
+                    }
+                })
+            })
+            combos.forEach { key ->
+                custom.add(SettingRow.Nav(HandCommands.title(key), { "Edit" }, label(bindings[key])) { pick(key) })
+            }
+            listOf(
+                SettingSection("OFFLINE  /  FRONT CAMERA", listOf(
+                    SettingRow.Toggle("Show HAND on Home", checked = { prefs.handButtonEnabled },
+                        helperText = "Tap HAND to start. Stops on touch, leaving Home or 12 seconds of inactivity. No frames saved.",
+                        onToggle = { prefs.handButtonEnabled = it }),
+                    SettingRow.Nav("Hold palm for READY", { "" },
+                        "Use one swipe or hold a pose. Lower your hand between commands. I love you uses thumb, index and little finger.",
+                        showChevron = false) {}
+                )),
+                SettingSection("QR SHORTCUT", listOf(
+                    SettingRow.Nav("Open app", { label(prefs.qrApp) },
+                        "Hold a QR still with HAND on. UPI details go to your chosen app. Verify the payee and amount before confirming.") { pick(null) },
+                    SettingRow.Toggle("UPI codes only", checked = { prefs.qrPaymentsOnly },
+                        helperText = "Other QR codes only open the app when this is off. Choose Off under Open app to disable scanning.",
+                        onToggle = { prefs.qrPaymentsOnly = it })
+                )),
+                SettingSection("GESTURES  /  TAP TO ASSIGN", singles),
+                SettingSection("CUSTOM SEQUENCES", custom),
+                SettingSection("DEFAULTS", listOf(SettingRow.Nav("Reset actions", { "Reset" }) {
+                    host.showActionOverlay("Reset gestures?", listOf(
+                        "Restore default gestures" to {
+                            prefs.handBindings = HandCommands.defaults
+                            screen.reloadSections()
+                        }, "Cancel" to {}
+                    ))
+                }))
+            )
+        }
+        return screen
+    }
 
     fun backups(context: Context, host: LauncherHost) =
         CardSettingsScreen(context, host, "Backup & restore") {
@@ -632,7 +767,7 @@ object SettingsScreens {
         onWeatherChanged: () -> Unit,
         section: String? = null,
     ): CardSettingsScreen {
-        if (section == null) return CardSettingsScreen(context, host, "GDRetro  /  2.0") {
+        if (section == null) return CardSettingsScreen(context, host, "GDRetro  /  3.1") {
             fun open(name: String) = host.push(main(context, host, prefs, appRepo, onOpenEssentials, onWeatherChanged, name))
             listOf(
                 SettingSection("LOOK", listOf(
@@ -648,6 +783,9 @@ object SettingsScreens {
                 SettingSection("HOME", listOf(
                     SettingRow.Nav("Apps & pages", { if (prefs.appDrawerEnabled) "Drawer" else "Library" }) { open("Home") },
                     SettingRow.Nav("Widgets", { prefs.widgetPlacements.size.toString() }) { host.push(widgets(context, host, prefs)) },
+                    SettingRow.Nav("Hand gestures", { if (prefs.handButtonEnabled) "Enabled" else "Off" }) {
+                        host.push(handSettings(context, host, prefs, appRepo))
+                    },
                     SettingRow.Nav("Draw board", { if (prefs.drawPadEnabled) "On" else "Off" }) { host.push(drawBoardSettings(context, host, prefs, appRepo)) },
                     SettingRow.Nav("Search", { "Apps & files" }) { open("Search") },
                     SettingRow.Nav("Backup & restore", { "Local" }) { host.push(backups(context, host)) },
@@ -657,7 +795,7 @@ object SettingsScreens {
                     SettingRow.Nav("Time & weather", { "Region" }) { open("Region") },
                     SettingRow.Nav("Battery & insights", { "Details" }) { open("Battery") },
                     SettingRow.Nav("Quick setup", { "Guide" }) { host.push(welcome(context, host, prefs, appRepo)) },
-                    SettingRow.Nav("About", { "2.0" }) { open("About") },
+                    SettingRow.Nav("About", { "3.1" }) { open("About") },
                 )),
             )
         }
@@ -1083,6 +1221,8 @@ object SettingsScreens {
         prefs: Prefs,
     ): CardSettingsScreen {
         lateinit var screen: CardSettingsScreen
+        var tab = 0
+        var page = 0
         screen = CardSettingsScreen(context, host, "Widgets") {
             val active = prefs.widgetPlacements
             val pageMax = if (prefs.multiPageEnabled) prefs.homePageCount else 1
@@ -1102,6 +1242,40 @@ object SettingsScreens {
             }
 
             val sections = ArrayList<SettingSection>()
+            val controls = mutableListOf<SettingRow>(
+                SettingRow.Segmented("Collection", listOf("DAILY", "CLOCKS", "WORLD", "EDIT"), { tab },
+                    onSelect = { tab = it; screen.reloadSections() })
+            )
+            if (tab != 3 && pageMax > 1) {
+                controls.add(SettingRow.Segmented("Add to page", (1..pageMax).map { "P$it" }, { page },
+                    onSelect = { page = it; screen.reloadSections() }))
+            }
+            sections.add(SettingSection("WIDGETS · ${active.size} SAVED", controls))
+            if (tab != 3) {
+                val faces = when (tab) {
+                    0 -> WidgetCatalog.daily
+                    1 -> WidgetCatalog.clocks.take(16)
+                    else -> WidgetCatalog.clocks.drop(16)
+                }
+                sections.add(SettingSection("TAP TO CUSTOMIZE  ·  + TO ADD", faces.map { spec ->
+                    val draft = WidgetPlacement("preview", spec.type, spec.supportedSizes.first(), page,
+                        bgMode = prefs.widgetDefaultBg, borderMode = prefs.widgetDefaultBorder,
+                        visibilityMode = prefs.widgetDefaultVis)
+                    val existing = active.firstOrNull { it.type == spec.type && it.page == page }
+                    SettingRow.Nav(spec.title, { if (existing == null) "Customize" else "On page ${page+1}" },
+                        clockPreview = existing ?: draft, alreadyAdded = existing != null,
+                        quickAdd = {
+                            if (existing == null) {
+                                saveActive(active + draft.copy(id = "${spec.type}_${System.currentTimeMillis()}"))
+                                android.widget.Toast.makeText(context, "Added ${spec.title} to page ${page+1}", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                host.push(WidgetPreviewScreen(context, host, prefs, spec, existingWidget = existing))
+                            }
+                        },
+                        onClick = { host.push(WidgetPreviewScreen(context, host, prefs, spec, existingWidget = existing, initialPage = page)) })
+                }))
+                return@CardSettingsScreen sections
+            }
             sections.add(
                 SettingSection(
                     "STYLE ALL WIDGETS",
@@ -1197,20 +1371,6 @@ object SettingsScreens {
                 )
             }
 
-            sections.add(
-                SettingSection(
-                    "ADD WIDGET (TAP TO PREVIEW)",
-                    WidgetCatalog.ALL.map { spec ->
-                        SettingRow.Nav(
-                            label = spec.title,
-                            value = { "Preview" },
-                            helperText = spec.subtitle,
-                            showChevron = true,
-                            onClick = { host.push(WidgetPreviewScreen(context, host, prefs, spec)) },
-                        )
-                    },
-                ),
-            )
             sections
         }
         return screen
@@ -1945,11 +2105,11 @@ object SettingsScreens {
                             },
                         ),
                         SettingRow.Segmented(
-                            label = "Recognition",
-                            options = listOf("BALANCED", "STRICT"),
-                            selectedIndex = { if (prefs.preciseGestures) 1 else 0 },
-                            helperText = "Strict skips uncertain matches. Record more variations under each shortcut.",
-                            onSelect = { prefs.preciseGestures = it == 1 },
+                            label = "Sensitivity",
+                            options = listOf("RELAXED", "NORMAL", "STRICT"),
+                            selectedIndex = { prefs.gestureSensitivity.ordinal },
+                            helperText = "Relaxed allows more variation. Strict needs a closer match.",
+                            onSelect = { prefs.gestureSensitivity = DrawGestureRecognizer.Sensitivity.entries[it] },
                         ),
                         SettingRow.Toggle(
                             label = "Subtle corner guide",

@@ -18,3 +18,16 @@
     public static int w(...);
     public static int e(...);
 }
+
+# Native graph callbacks and protocol buffer field names used by offline hand tracking.
+-keep class com.google.mediapipe.** { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
+# Flogger identifies callers by stack frame during MediaPipe Graph initialization.
+-keep class com.google.common.flogger.** { *; }
+
+# Upstream compile-only annotations and unused graph profiling/template APIs.
+-dontwarn com.google.auto.value.AutoValue$Builder
+-dontwarn com.google.auto.value.AutoValue
+-dontwarn com.google.auto.value.extension.memoized.Memoized
+-dontwarn com.google.mediapipe.proto.CalculatorProfileProto$CalculatorProfile
+-dontwarn com.google.mediapipe.proto.GraphTemplateProto$CalculatorGraphTemplate

@@ -31,6 +31,7 @@ class WidgetPreviewScreen(
     private val prefs: Prefs,
     private val spec: WidgetSpec,
     private val existingWidget: WidgetPlacement? = null,
+    initialPage: Int = 0,
 ) : View(context), Screen {
 
     override val view: View get() = this
@@ -46,10 +47,12 @@ class WidgetPreviewScreen(
     private var chosenSize: WidgetSize = existingWidget?.size
         ?.takeIf { it in spec.supportedSizes }
         ?: spec.supportedSizes[0]
+    private var design = existingWidget?.design ?: 0
+    private val daily = !spec.type.startsWith("face_") && !spec.type.startsWith("clock_")
     private var bgMode: Int = (existingWidget?.bgMode ?: prefs.widgetDefaultBg).coerceIn(0, 2)
     private var borderMode: Int = (existingWidget?.borderMode ?: prefs.widgetDefaultBorder).coerceIn(0, 2)
     private var visMode: Int = (existingWidget?.visibilityMode ?: prefs.widgetDefaultVis).coerceIn(0, 2)
-    private var targetPage: Int = existingWidget?.page?.coerceIn(0, maxPageCount() - 1) ?: 0
+    private var targetPage: Int = (existingWidget?.page ?: initialPage).coerceIn(0, maxPageCount() - 1)
     private var statusMessage: String? = null
 
     private val backRect = RectF()
@@ -97,9 +100,9 @@ class WidgetPreviewScreen(
         // Compute dock height up front so preview centers cleanly in remaining space.
         val pageRows = if (maxPageCount() > 1) 1 else 0
         val segH = Theme.dp(28f)
-        val segGap = Theme.dp(8f)
+        val segGap = Theme.dp(if (daily) 4f else 8f)
         val rowUnit = Theme.dp(18f) + segH + segGap
-        val numSegRows = 4 + pageRows // Size, Background, Border, Visibility (+ Page)
+        val numSegRows = 4 + pageRows + (if (daily) 1 else 0) // Size, Background, Border, Visibility (+ Page)
         val btnH = Theme.dp(36f)
         val dockH = pad * 2f + Theme.dp(22f) + numSegRows * rowUnit + Theme.dp(6f) + btnH
         val dockB = h - bottomInset - Theme.dp(12f)
@@ -127,9 +130,16 @@ class WidgetPreviewScreen(
             normY = existingWidget?.normY ?: -1f,
             bgMode = bgMode,
             borderMode = borderMode,
+            design = design,
             visibilityMode = visMode,
         )
+        val scale = minOf(1f, ((dockT - hdrBottom - Theme.dp(36f)) / widH).coerceAtLeast(0.2f))
+        val center = availMid - Theme.dp(10f)
+        canvas.save()
+        canvas.translate(0f, center - previewRect.centerY())
+        canvas.scale(scale, scale, previewRect.centerX(), previewRect.centerY())
         host.drawWidgetPreview(canvas, draft, previewRect, System.currentTimeMillis())
+        canvas.restore()
 
         val previewNote = when {
             spec.type == "earphones" -> "Auto-hides on Home when no earphones are connected"
@@ -137,7 +147,7 @@ class WidgetPreviewScreen(
         }
         Fonts.applyMono(textPaint, Theme.dp(11f), Theme.dim)
         textPaint.textAlign = Paint.Align.CENTER
-        val noteY = (previewRect.bottom + Theme.dp(22f)).coerceAtMost(dockT - Theme.dp(10f))
+        val noteY = (center + widH * scale / 2 + Theme.dp(16f)).coerceAtMost(dockT - Theme.dp(10f))
         canvas.drawText(previewNote, w * 0.5f, noteY, textPaint)
         textPaint.textAlign = Paint.Align.LEFT
 
@@ -155,6 +165,13 @@ class WidgetPreviewScreen(
         Fonts.drawPixelText(canvas, statusMessage ?: "CUSTOMIZE WIDGET", innerL, cy + Theme.dp(10f), textPaint)
         cy += Theme.dp(22f)
 
+        if (daily) {
+            cy = drawSegRow(canvas, "DESIGN", listOf("CLASSIC", "TICKET", "LCD"), design, innerL, cy, innerW, segH) {
+                design = it
+                statusMessage = null
+                invalidate()
+            } + segGap
+        }
         // Size selector
         val szLabels = spec.supportedSizes.map { it.label.uppercase() }
         val szIdx = spec.supportedSizes.indexOf(chosenSize).coerceAtLeast(0)
@@ -197,9 +214,20 @@ class WidgetPreviewScreen(
         cy += Theme.dp(4f)
         val btnGap = Theme.dp(8f)
         val styleAllW = (innerW - btnGap) * 0.42f
-        val saveW = innerW - btnGap - styleAllW
+        val leftLabel = if (existingWidget == null) "STYLE ALL" else "REMOVE"
 
-        drawButton(canvas, RectF(innerL, cy, innerL + styleAllW, cy + btnH), "STYLE ALL", filled = false) {
+        drawButton(canvas, RectF(innerL, cy, innerL + styleAllW, cy + btnH), leftLabel, filled = false) {
+            if (existingWidget != null) {
+                host.showActionOverlay(spec.title, listOf(
+                    "Remove widget" to {
+                        prefs.widgetPlacements = prefs.widgetPlacements.filterNot { it.id == existingWidget.id }
+                        host.syncHomeStatusListeners()
+                        host.pop()
+                    },
+                    "Cancel" to {},
+                ))
+                return@drawButton
+            }
             prefs.widgetDefaultBg = bgMode
             prefs.widgetDefaultBorder = borderMode
             prefs.widgetDefaultVis = visMode
@@ -221,6 +249,7 @@ class WidgetPreviewScreen(
                             page = targetPage,
                             bgMode = bgMode,
                             borderMode = borderMode,
+                            design = design,
                             visibilityMode = visMode,
                         )
                     } else {
@@ -238,6 +267,7 @@ class WidgetPreviewScreen(
                     normY = -1f,
                     bgMode = bgMode,
                     borderMode = borderMode,
+                    design = design,
                     visibilityMode = visMode,
                 )
                 prefs.widgetPlacements = prefs.widgetPlacements + next

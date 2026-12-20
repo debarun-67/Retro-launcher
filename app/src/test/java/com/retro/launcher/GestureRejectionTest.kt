@@ -88,4 +88,37 @@ class GestureRejectionTest {
             assertEquals(sample.toString(), letter, Gestures.recognize(listOf(sample))?.letter)
         }
     }
+
+    @Test fun acceptsUnevenLettersInBothDirections() {
+        for ((letter, shape) in listOf(
+            "W" to stroke(0, 12, 74, 145, 135, 55, 216, 158, 330, 0),
+            "W" to stroke(0, 0, 41, 260, 80, 68, 121, 280, 155, 25),
+            "C" to stroke(118, 28, 61, 0, 12, 51, 0, 164, 20, 275, 75, 305, 111, 268),
+            "C" to stroke(300, 22, 178, 0, 45, 24, 0, 100, 72, 180, 201, 191, 285, 162)
+        )) {
+            for (sample in listOf(shape, shape.reversed())) {
+                assertEquals(shape.toString(), letter, Gestures.recognize(listOf(sample))?.letter)
+            }
+        }
+    }
+
+    @Test fun shallowWigglesDoNotLaunchW() {
+        val wiggle = stroke(0, 0, 64, 30, 156, 4, 233, 35, 300, 0)
+        assertNull(Gestures.recognize(listOf(wiggle), setOf("W")))
+    }
+
+    @Test fun acceptsNarrowLettersAndResizedCustomShapes() {
+        val narrowL = stroke(0, 0, 0, 300, 151, 300)
+        val narrowZ = stroke(0, 0, 195, 0, 0, 300, 195, 300)
+        assertEquals("Z", Gestures.recognize(listOf(narrowZ))?.letter)
+        val narrowU = stroke(0, 0, 6, 220, 80, 300, 153, 220, 160, 0)
+        assertEquals("L", Gestures.recognize(listOf(narrowL))?.letter)
+        assertEquals("U", Gestures.recognize(listOf(narrowU))?.letter)
+        val saved = stroke(0, 0, 200, 0, 200, 200, 100, 100, 0, 200)
+        val drawn = stroke(0, 0, 125, 0, 125, 200, 64, 103, 0, 200)
+        val signs = mapOf("FLAG" to Gestures.encodeStrokes(listOf(saved)))
+        assertEquals("FLAG", Gestures.recognize(listOf(drawn), signs.keys, signs)?.letter)
+        val incomplete = drawn.dropLast(1)
+        assertNull(Gestures.recognize(listOf(incomplete), signs.keys, signs))
+    }
 }
